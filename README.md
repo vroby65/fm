@@ -66,6 +66,38 @@ ABFM_ASCII=1 fm
 `NO_COLOR` also disables colors. With colors disabled, `>` marks the row under
 the cursor. Unicode frames depend on a UTF-8 locale.
 
+## Configurazione
+
+Al primo avvio interattivo `fm` crea `~/.config/fm/fm.conf` con i colori e le
+scorciatoie predefiniti. Se è impostata la variabile `XDG_CONFIG_HOME`, il
+percorso è `$XDG_CONFIG_HOME/fm/fm.conf`. Modifica il file e riavvia `fm` per
+applicare le modifiche. Il file esistente viene conservato. `fm` usa i valori
+predefiniti per le impostazioni assenti o non valide. Le righe che iniziano
+con `#` sono commenti.
+
+```ini
+[theme]
+cursor=38;5;255;48;5;24
+
+[keys]
+rename=F9 Ctrl+g
+```
+
+Il tema usa i parametri ANSI SGR. Nell'esempio `38;5;255` imposta il colore del
+testo a 255 e `48;5;24` imposta lo sfondo a 24. `NO_COLOR` e `ABFM_NO_COLOR=1`
+continuano a disabilitare i colori.
+
+Separa con spazi le scorciatoie alternative per la stessa azione. Puoi usare i
+nomi nel file generato, i tasti da `F1` a `F12`, singoli caratteri ASCII
+stampabili o `Ctrl+lettera` per le combinazioni disponibili nel terminale.
+Usa `Enter`, `Tab`, `Backspace` ed `Esc` per quei tasti. `Ctrl+x,c` indica
+Ctrl+X seguito da C. Una scorciatoia personalizzata ha precedenza su quella
+predefinita. Se due azioni personalizzate usano lo stesso tasto, prevale quella
+più in basso nell'elenco generato. Se un conflitto lascia l'uscita senza
+scorciatoie, `F10` resta disponibile. La finestra di aiuto e la barra comandi
+mostrano i tasti attivi. I tasti dei dialoghi mantengono il comportamento
+standard.
+
 ## Editor incluso: fmedit
 
 Il repository comprende anche `fmedit`, editor Bash autonomo, la sua
