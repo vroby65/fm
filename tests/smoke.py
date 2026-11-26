@@ -106,8 +106,8 @@ class Session:
         os.kill(self.pid, signal.SIGWINCH)
         self.drain(0.2)
 
-    def close(self):
-        self.key(F10)
+    def close(self, key: bytes = F10):
+        self.key(key)
         for _ in range(50):
             pid, status = os.waitpid(self.pid, os.WNOHANG)
             if pid:
@@ -132,6 +132,67 @@ def fixture(root: pathlib.Path):
     (source / "delete.txt").write_text("cancella")
     (source / "file space.txt").write_text("spazi")
     return source, dest
+
+
+def test_config_created_and_loaded_on_startup():
+    import re
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = pathlib.Path(tmp)
+        work = root / "work"
+        work.mkdir()
+        (work / "original").write_text("unchanged")
+        env = {"XDG_CONFIG_HOME": "", "HOME": tmp}
+        config = root / ".config" / "fm" / "fm.conf"
+        session = Session(work, env=env)
+        try:
+            defaults = config.read_text()
+            assert "[theme]\n" in defaults and "[keys]\n" in defaults
+            assert "panel=38;5;144;48;5;237\n" in defaults
+            assert "rename=F2\n" in defaults and "select=F3 Insert Space\n" in defaults
+        finally:
+            session.close()
+
+        custom = defaults.replace("panel=38;5;144;48;5;237", "panel=38;5;99;48;5;234")
+        custom = custom.replace("rename=F2", "rename=F7 Ctrl+g")
+        custom += f"\n[theme]\ncursor=$(touch {root / 'unexpected'})\n"
+        config.write_text(custom)
+        session = Session(work, cols=120, env=env)
+        try:
+            assert b"\x1b[38;5;99;48;5;234m" in session.output
+            assert b"\x1b[38;5;252;48;5;23m" in session.output
+            plain = re.sub(rb"\x1b\[[0-9;]*m", b"", session.output)
+            assert b"[F7] Rename" in plain
+            session.key(b"?")
+            assert b"F7 / Ctrl+g" in session.output
+            session.key(b"\x1b")
+            start = len(session.output)
+            session.key(F2)
+            assert b"Rename" not in session.output[start:]
+            session.key(F7)
+            assert b"Rename" in session.output[start:]
+            session.key(b"\x1b")
+            start = len(session.output)
+            session.mouse(0, 15, 25)
+            assert b"Rename" in session.output[start:]
+            session.key(b"\x1b")
+            session.key(b"\x07")
+            session.type("renamed")
+            session.key(ENTER)
+            assert (work / "renamed").read_text() == "unchanged"
+        finally:
+            session.close()
+        assert config.read_text() == custom
+        assert not (root / "unexpected").exists()
+
+        xdg = root / "custom-config"
+        xdg_config = xdg / "fm" / "fm.conf"
+        xdg_config.parent.mkdir(parents=True)
+        xdg_config.write_text("[keys]\nquit=F12\n")
+        session = Session(work, cols=30, env={**env, "XDG_CONFIG_HOME": str(xdg)})
+        session.close(b"\x1b[24~")
+        assert config.read_text() == custom
+        assert xdg_config.read_text() == "[keys]\nquit=F12\n"
 
 
 def test_escape_digit_and_insert_decoding():
@@ -934,7 +995,7 @@ def test_selected_symlink_target_in_status_line():
                 start = len(session.output)
                 session.key(DOWN)  # file normale: ripristina l'aiuto
                 assert b"Link ->" not in session.output[start:]
-                assert b"Ctrl+F" in session.output[start:]
+                assert b"ctrl+f" in session.output[start:].lower()
                 if cols == 120:
                     session.key(b"\t")
                     session.key(b"\x1b[H")
@@ -2437,7 +2498,10 @@ def test_english_help_and_delete_confirmation():
 
 
 if __name__ == "__main__":
-    tests = [test_english_help_and_delete_confirmation, test_content_filter_panes_cache_and_refresh, test_filter_dialog_mouse_buttons_and_editing, test_filter_dialog_content_and_actions, test_filter_dialog_cancel_resize_and_content_only, test_connection_shortcuts_create_open_rename_delete_and_restart, test_connection_shortcuts_existing_broken_and_duplicate, test_question_help_scroll_resize_and_return, test_remote_bookmark_uri_reconnects_to_saved_directory, test_bookmark_requires_a_source_pane, test_open_document_by_keyboard_and_double_click, test_open_document_error_and_broken_link, test_real_gio_uses_isolated_mime_association, test_scrolling_redraws_only_active_list, test_queued_navigation_keeps_following_command_responsive, test_escape_digit_and_insert_decoding, test_selection_keys_advance_and_stop_at_last_entry, test_escape_then_digit_with_typing_delay, test_selected_symlink_target_in_status_line, test_saved_connections_import_only_once, test_saved_connections_rename_delete_and_restart, test_saved_connection_opens_prefilled_dialog_without_password, test_connections_menu_above_root_and_local_return, test_remote_connection_dialog_password_hidden_and_cancel, test_single_pane_transfer_uses_marked_absolute_source, test_pending_transfer_does_not_fall_back_when_source_disappears, test_directory_memory_is_independent_between_panes, test_directory_remembers_cursor_after_reentry, test_directory_remembers_marks_and_drops_missing_files, test_f1_menu_mouse_scroll_and_resize, test_f1_mc_menu_context_macros_and_prompt, test_f1_mc_menu_tagged_and_opposite_directory, test_file_operations_retry_with_sudo, test_rename_dialog_edit_cancel_and_mouse, test_column_separators_continue_through_empty_rows, test_q_does_not_quit, test_filter_dialog_spaces_backspace_and_escape, test_filter_dialog_and_enter_opens_or_runs, test_parent_reselects_departed_directory, test_attributes_sudo_retry_and_cancel, test_ctrl_x_unified_dialog, test_permission_dialog_mouse_buttons_and_resize, test_chown_mc_lists_and_cancel, test_dual_move_directory_and_failure_reasons, test_size_and_modification_columns, test_filter_clears_on_choice_and_keeps_current_file,
+    test_config = tempfile.TemporaryDirectory(prefix="fm-test-config-")
+    os.environ["XDG_CONFIG_HOME"] = test_config.name
+    tests = [test_config_created_and_loaded_on_startup,
+             test_english_help_and_delete_confirmation, test_content_filter_panes_cache_and_refresh, test_filter_dialog_mouse_buttons_and_editing, test_filter_dialog_content_and_actions, test_filter_dialog_cancel_resize_and_content_only, test_connection_shortcuts_create_open_rename_delete_and_restart, test_connection_shortcuts_existing_broken_and_duplicate, test_question_help_scroll_resize_and_return, test_remote_bookmark_uri_reconnects_to_saved_directory, test_bookmark_requires_a_source_pane, test_open_document_by_keyboard_and_double_click, test_open_document_error_and_broken_link, test_real_gio_uses_isolated_mime_association, test_scrolling_redraws_only_active_list, test_queued_navigation_keeps_following_command_responsive, test_escape_digit_and_insert_decoding, test_selection_keys_advance_and_stop_at_last_entry, test_escape_then_digit_with_typing_delay, test_selected_symlink_target_in_status_line, test_saved_connections_import_only_once, test_saved_connections_rename_delete_and_restart, test_saved_connection_opens_prefilled_dialog_without_password, test_connections_menu_above_root_and_local_return, test_remote_connection_dialog_password_hidden_and_cancel, test_single_pane_transfer_uses_marked_absolute_source, test_pending_transfer_does_not_fall_back_when_source_disappears, test_directory_memory_is_independent_between_panes, test_directory_remembers_cursor_after_reentry, test_directory_remembers_marks_and_drops_missing_files, test_f1_menu_mouse_scroll_and_resize, test_f1_mc_menu_context_macros_and_prompt, test_f1_mc_menu_tagged_and_opposite_directory, test_file_operations_retry_with_sudo, test_rename_dialog_edit_cancel_and_mouse, test_column_separators_continue_through_empty_rows, test_q_does_not_quit, test_filter_dialog_spaces_backspace_and_escape, test_filter_dialog_and_enter_opens_or_runs, test_parent_reselects_departed_directory, test_attributes_sudo_retry_and_cancel, test_ctrl_x_unified_dialog, test_permission_dialog_mouse_buttons_and_resize, test_chown_mc_lists_and_cancel, test_dual_move_directory_and_failure_reasons, test_size_and_modification_columns, test_filter_clears_on_choice_and_keeps_current_file,
              test_filter_clears_on_directory_open_and_double_click, test_ctrl_h_hidden_files_and_filter, test_hidden_shortcuts_share_panes_and_resize,
              test_resize_preserves_panes_and_selection, test_dual_no_overwrite_and_literal_filter,
              test_filter_names_and_reset, test_dual_copy_move_and_independent_selection,

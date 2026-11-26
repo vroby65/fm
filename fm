@@ -3,38 +3,193 @@
 # Requires Bash >= 4 (associative arrays), stty and basic GNU commands.
 set -u
 
+config_dir=${XDG_CONFIG_HOME:-$HOME/.config}/fm
+declare -a color_names=() key_names=()
+declare -A colors=() default_keys=() keys=() pane_keys=()
+
+default_config() {
+    cat <<'CONF'
+# fm reads this file at startup. Lines starting with # are comments.
+[theme]
+# ANSI SGR parameters, without the escape prefix or trailing m.
+dialog=0;38;5;252;48;5;239
+dialog_title=1;38;5;180;48;5;239
+dialog_focus=1;38;5;228;48;5;23
+panel=38;5;144;48;5;237
+border=38;5;144;48;5;237
+header=1;33;48;5;237
+title=1;38;5;144;48;5;237
+dir=1;38;5;144;48;5;237
+exec=38;5;120;48;5;237
+link=38;5;117;48;5;237
+badlink=38;5;210;48;5;237
+marked=1;38;5;228;48;5;237
+cursor=38;5;252;48;5;23
+mark_cursor=1;38;5;228;48;5;23
+status=38;5;236;48;5;250
+notice=38;5;255;48;5;237
+footer=38;5;254;48;5;236
+hotkey=38;5;252;48;5;23
+
+[keys]
+# Separate alternative keys with spaces. Ctrl+x,c means Ctrl+x then c.
+# A changed shortcut takes precedence over a default shortcut.
+up=Up k
+down=Down j
+open=Right Enter l
+parent=Left Backspace h
+page_up=PageUp
+page_down=PageDown
+first=Home
+last=End
+menu=F1
+rename=F2
+select=F3 Insert Space
+edit=F4
+copy=F5
+move=F6
+mkdir=F7
+delete=F8
+attributes=Ctrl+x,c
+link=Ctrl+x,s Ctrl+s
+filter=Ctrl+f
+hidden=Ctrl+h Alt+.
+switch=Tab
+refresh=r R
+clear=Esc
+help=?
+quit=F10
+CONF
+}
+
+read_config() {
+    local LC_ALL=C mode=$1 section='' line name value key
+    local -a bindings=()
+    local assignment='^([a-z_]+)[[:blank:]]*=[[:blank:]]*(.*)$'
+    local sgr='^[0-9]{1,3}(;[0-9]{1,3})*$'
+    local binding='^(F([1-9]|1[0-2])|Up|Down|Left|Right|Home|End|PageUp|PageDown|Enter|Backspace|Insert|Delete|Space|Tab|Esc|Alt\+\.|Ctrl\+([abdefghklnopqrstuvwy]|x,[cs])|[[:graph:]])$'
+    while read -r line || [[ -n $line ]]; do
+        line=${line%$'\r'}
+        case $line in
+            '[theme]'|'[keys]') section=$line; continue;;
+            '['*']') section=''; continue;;
+        esac
+        [[ $line =~ $assignment ]] || continue
+        name=${BASH_REMATCH[1]}; value=${BASH_REMATCH[2]}
+        case $section in
+            '[theme]')
+                if [[ $mode == defaults ]]; then color_names+=("$name"); fi
+                if [[ ( $mode == defaults || ${colors[$name]+known} ) && $value =~ $sgr ]]; then
+                    colors[$name]=$value
+                fi
+                ;;
+            '[keys]')
+                if [[ $mode == defaults ]]; then
+                    key_names+=("$name")
+                    default_keys[$name]=$value
+                fi
+                [[ ${default_keys[$name]+known} && -n $value ]] || continue
+                read -r -a bindings <<< "$value"
+                for key in "${bindings[@]}"; do
+                    [[ $key =~ $binding ]] || continue 2
+                done
+                keys[$name]=${bindings[*]}
+                ;;
+        esac
+    done
+}
+
+load_config() {
+    local file=$config_dir/fm.conf temporary name key pass
+    local -a bindings=()
+    read_config defaults < <(default_config)
+    if [[ $1 == create && ! -e $file && ! -L $file ]] &&
+       (umask 077; mkdir -p -- "$config_dir") 2>/dev/null &&
+       temporary=$(mktemp -- "$config_dir/.fm.conf.XXXXXX" 2>/dev/null); then
+        if default_config > "$temporary"; then
+            ln -T -- "$temporary" "$file" 2>/dev/null || :
+        fi
+        rm -f -- "$temporary"
+    fi
+    if [[ -f $file && -r $file ]]; then read_config user < "$file"; fi
+
+    # A changed binding takes precedence over an unchanged one.
+    for pass in defaults custom; do
+        for name in "${key_names[@]}"; do
+            if [[ ${keys[$name]} == "${default_keys[$name]}" ]]; then
+                [[ $pass == defaults ]] || continue
+            else
+                [[ $pass == custom ]] || continue
+            fi
+            read -r -a bindings <<< "${keys[$name]}"
+            for key in "${bindings[@]}"; do pane_keys[$key]=$name; done
+        done
+    done
+    # Keep an exit key even when every configured quit key conflicts.
+    read -r -a bindings <<< "${keys[quit]}"
+    for key in "${bindings[@]}"; do
+        [[ ${pane_keys[$key]} == quit ]] && break
+    done
+    if [[ ${pane_keys[$key]} != quit ]]; then
+        pane_keys[F10]=quit
+        keys[quit]=F10
+    fi
+    for name in "${key_names[@]}"; do
+        read -r -a bindings <<< "${keys[$name]}"
+        keys[$name]=''
+        for key in "${bindings[@]}"; do
+            if [[ ${pane_keys[$key]} == "$name" ]]; then
+                keys[$name]+=${keys[$name]:+ }$key
+            fi
+        done
+    done
+}
+
 usage() {
     cat <<'HELP'
 Usage: fm [DIRECTORY]
 
 One- or two-pane TUI file manager (Bash, no ncurses).
 
- Up / Down arrows                select a row (Lynx style)
- Right arrow / Enter             open directory/file (MIME) or run executable
- Left arrow / Backspace          go to parent, highlighting the directory left
- PgUp / PgDn / Home / End         navigate quickly
- F1                              Midnight Commander commands menu
- F2                              rename file or directory
- F3 / Ins / Space                select/unselect and advance to the next row
- F4                              edit with $EDITOR (or nano)
- F5                              copy to other pane (or ask for destination)
- F6                              move to other pane (or ask for destination)
- F7                              create a directory
- Ctrl+x s with connections root  bookmark the directory in the other pane
- F2 / F8 in Connections          rename / delete only the profile or shortcut
- F8                              delete (asks for confirmation)
- F10                             quit the file manager
- ?                               help and shortcuts (scrollable window)
- Esc then 1...9 / 0 (within 0.5s) same as F1...F9 / F10 (F9 unassigned)
- Ctrl+x then c                   permissions, owner and group
- Ctrl+x then s                   create a symbolic link (also Ctrl+s)
- Ctrl+s                          create absolute link <name>.lnk
- Ctrl+f                          filter dialog for file name and content text
- Ctrl+h / Alt+.                  show/hide hidden files and directories in both panes
- Tab                             switch pane (from 100 columns)
+HELP
+    local name description binding
+    while IFS='|' read -r name description; do
+        binding=${keys[$name]// / / }
+        binding=${binding//Ctrl+x,/Ctrl+x then }
+        printf ' %-32s %s\n' "${binding:-(unassigned)}" "$description"
+    done <<'HELP'
+up|move the cursor up (Lynx style)
+down|move the cursor down (Lynx style)
+open|open directory/file (MIME) or run executable
+parent|go to parent, highlighting the directory left
+page_up|go back one page
+page_down|go forward one page
+first|go to the first row
+last|go to the last row
+menu|Midnight Commander commands menu
+rename|rename file, directory or Connections entry
+select|select/unselect and advance to the next row
+edit|edit with $EDITOR (or nano)
+copy|copy to other pane (or ask for destination)
+move|move to other pane (or ask for destination)
+mkdir|create a directory
+delete|delete file or Connections entry (asks for confirmation)
+attributes|permissions, owner and group
+link|create a symbolic link, or bookmark from the other pane in Connections
+filter|filter dialog for file name and content text
+hidden|show/hide hidden files and directories in both panes
+switch|switch pane (from 100 columns)
+refresh|refresh the list
+clear|clear the filter
+help|help and shortcuts (scrollable window)
+quit|quit the file manager
+HELP
+    cat <<'HELP'
+ Esc then 1...9 / 0 (within 0.5s) sends F1...F9 / F10
  Mouse click                     select / double-click to open
  Mouse wheel                     scroll the list
- r                               refresh the list
+
+Configuration: ${XDG_CONFIG_HOME:-$HOME/.config}/fm/fm.conf
 
 Environment options:
  ABFM_NO_ALT_SCREEN=1             do not use the alternate screen
@@ -44,10 +199,12 @@ HELP
 }
 
 if [[ ${1:-} == --help || ${1:-} == -h ]]; then
+    load_config read
     usage
     exit 0
 fi
 if (( $# > 1 )); then
+    load_config read
     usage >&2
     exit 2
 fi
@@ -64,6 +221,8 @@ if ! cwd=$(cd -P -- "${1:-.}" 2>/dev/null && pwd -P); then
     exit 1
 fi
 
+load_config create
+
 # Keep /dev/tty open: input and output remain reliable even with pipes.
 exec 9<>/dev/tty
 original_tty=$(stty -g <&9) || exit 1
@@ -73,7 +232,7 @@ mouse_enabled=0
 declare -a entries=() targets=()
 declare -A marks=()
 declare -a action_keys=() action_starts=() action_ends=()
-notice='Lynx: Up/Down select, Right opens, Left goes back. F10 exits.'
+notice="Lynx: ${keys[up]%% *}/${keys[down]%% *} select, ${keys[open]%% *} opens, ${keys[parent]%% *} goes back. ${keys[quit]%% *} exits."
 cursor=0
 scroll=0
 rows=24 cols=80 visible=12 inner=78
@@ -90,8 +249,8 @@ declare -A search_cache=() search_counts=()
 declare -A pane_marks=() directory_focus=() directory_scroll=() directory_marks=()
 # Source of the last explicit selection, used by F5/F6 in single-pane mode.
 connections_root='@connections'
-connections_dir=${XDG_CONFIG_HOME:-$HOME/.config}/fm/connections
-shortcuts_dir=${XDG_CONFIG_HOME:-$HOME/.config}/fm/shortcuts
+connections_dir=$config_dir/connections
+shortcuts_dir=$config_dir/shortcuts
 declare -A connection_names=() connection_protocols=() connection_addresses=()
 declare -A remote_labels=() remote_protocols=() remote_addresses=() archive_sources=() archive_cache=()
 archive_pending_cache=''
@@ -101,40 +260,22 @@ needs_full=1
 painted_rows=0 painted_cols=0 painted_scroll=-1 painted_cursor=-1
 painted_notice='' painted_status=''
 USE_COLOR=1; USE_UNICODE=1
-CLR_RESET='' CLR_BORDER='' CLR_HEADER='' CLR_TITLE='' CLR_STATUS='' CLR_NOTICE='' CLR_CURSOR=''
-CLR_PANEL='' CLR_DIR='' CLR_EXEC='' CLR_LINK='' CLR_BADLINK=''
-CLR_DIALOG='' CLR_DIALOG_TITLE='' CLR_DIALOG_FOCUS=''
-CLR_MARKED='' CLR_MARK_CURSOR='' CLR_FOOTER='' CLR_HOTKEY=''
+CLR_RESET=''
 C_TL='+' C_TR='+' C_BL='+' C_BR='+' C_H='-' C_V='|' C_LT='+' C_RT='+'
 init_theme() {
-    local locale=${LC_ALL:-${LC_CTYPE:-${LANG:-}}}
+    local locale=${LC_ALL:-${LC_CTYPE:-${LANG:-}}} name
     USE_COLOR=1; USE_UNICODE=1
     [[ -n ${NO_COLOR:-} || ${ABFM_NO_COLOR:-0} == 1 || ${TERM:-} == dumb ]] && USE_COLOR=0
     [[ ${ABFM_ASCII:-0} == 1 ]] && USE_UNICODE=0
     [[ $locale != *UTF-8* && $locale != *utf8* && $locale != *utf-8* ]] && USE_UNICODE=0
-    # Reference palette with file type colors, ANSI 256 colors.
-    if (( USE_COLOR )); then
-        CLR_RESET=$'\033[0m'
-        CLR_DIALOG=$'\033[0;38;5;252;48;5;239m'
-        CLR_DIALOG_TITLE=$'\033[1;38;5;180;48;5;239m'
-        CLR_DIALOG_FOCUS=$'\033[1;38;5;228;48;5;23m'
-        # Dark gray pane, muted yellow text and teal cursor.
-        CLR_PANEL=$'\033[38;5;144;48;5;237m'
-        CLR_BORDER=$'\033[38;5;144;48;5;237m'
-        CLR_HEADER=$'\033[1;33;48;5;237m'
-        CLR_TITLE=$'\033[1;38;5;144;48;5;237m'
-        CLR_DIR=$'\033[1;38;5;144;48;5;237m'
-        CLR_EXEC=$'\033[38;5;120;48;5;237m'
-        CLR_LINK=$'\033[38;5;117;48;5;237m'
-        CLR_BADLINK=$'\033[38;5;210;48;5;237m'
-        CLR_MARKED=$'\033[1;38;5;228;48;5;237m'
-        CLR_CURSOR=$'\033[38;5;252;48;5;23m'
-        CLR_MARK_CURSOR=$'\033[1;38;5;228;48;5;23m'
-        CLR_STATUS=$'\033[38;5;236;48;5;250m'
-        CLR_NOTICE=$'\033[38;5;255;48;5;237m'
-        CLR_FOOTER=$'\033[38;5;254;48;5;236m'
-        CLR_HOTKEY=$'\033[38;5;252;48;5;23m'
-    fi
+    if (( USE_COLOR )); then CLR_RESET=$'\033[0m'; fi
+    for name in "${color_names[@]}"; do
+        if (( USE_COLOR )); then
+            printf -v "CLR_${name^^}" '\033[%sm' "${colors[$name]}"
+        else
+            printf -v "CLR_${name^^}" '%s' ''
+        fi
+    done
 
     if (( USE_UNICODE )); then
         C_TL='┌'; C_TR='┐'; C_BL='└'; C_BR='┘'; C_H='─'; C_V='│'; C_LT='├'; C_RT='┤'
@@ -314,7 +455,7 @@ filter_items() {
                 notice='Searching the current directory...'; needs_full=1
                 printf '\033[%d;1H%s' "$((rows-1))" "$notice" >&9
                 reload
-                notice="Results: $((${#entries[@]}-1)). Enter opens, Esc clears the filter."
+                notice="Results: $((${#entries[@]}-1)). ${keys[open]%% *} opens, ${keys[clear]%% *} clears the filter."
                 return
                 ;;
             MOUSE)
@@ -439,7 +580,7 @@ render_actions() {
         '[F1] Menu' '[F2] Rename' '[F3] Select' '[F4] Edit' '[F5] Copy' '[F6] Move' '[F7] Mkdir' '[F8] Delete' '[F10] Quit'
     )
     # MC bar: highlighted keys on teal, commands on a dark background.
-    action_keys=(F1 F2 F3 F4 F5 F6 F7 F8 F10)
+    action_keys=(menu rename select edit copy move mkdir delete quit)
     if (( inner < 113 )); then
         segs=('1Menu' '2Ren' '3Sel' '4Ed' '5Cpy' '6Mov' '7Dir' '8Del' '10Quit')
         if (( inner < 55 )); then
@@ -448,8 +589,10 @@ render_actions() {
     fi
     action_starts=()
     action_ends=()
-    local seg idx used=1 prefix suffix start width gap=2
+    local seg idx used=1 prefix suffix start width hotkey gap=2 spare
     (( inner < 55 )) && gap=1
+    spare=$((inner-used-gap*(${#segs[@]}-1)))
+    for seg in "${segs[@]}"; do ((spare-=${#seg})); done
     printf '%s%s%s ' "$CLR_BORDER" "$C_V" "$CLR_FOOTER" >&9
     for idx in "${!segs[@]}"; do
         seg=${segs[idx]}
@@ -468,8 +611,18 @@ render_actions() {
                 prefix=${seg:0:1}; suffix=${seg:1}
             fi
         fi
-        printf '%s%s%s%s' "$CLR_HOTKEY" "$prefix" "$CLR_FOOTER" "$suffix" >&9
-        ((used+=${#seg}))
+        hotkey=${keys[${action_keys[idx]}]%% *}
+        if [[ -n $hotkey ]]; then
+            if (( inner >= 113 )) || [[ $hotkey != F[0-9]* && ${#hotkey} -gt 1 ]]; then
+                hotkey="[$hotkey]"
+            elif [[ $hotkey == F[0-9]* ]]; then
+                hotkey=${hotkey#F}
+            fi
+        fi
+        if (( ${#hotkey} > ${#prefix}+spare )); then hotkey=''; fi
+        ((spare+=${#prefix}-${#hotkey}))
+        printf '%s%s%s%s' "$CLR_HOTKEY" "$hotkey" "$CLR_FOOTER" "$suffix" >&9
+        ((used+=${#hotkey}+${#suffix}))
         action_starts[idx]=$start
         action_ends[idx]=$((used+1))
     done
@@ -579,11 +732,11 @@ selection_status() {
         safe "$target"
         REPLY=" Link -> $REPLY"
     elif [[ $cwd == "$connections_root" ]]; then
-        REPLY=' Ctrl+X S: bookmark from other pane | F2/F8: edit | ?: help'
+        REPLY=" ${keys[link]%% *}: bookmark from other pane | ${keys[rename]%% *}/${keys[delete]%% *}: edit | ${keys[help]%% *}: help"
     elif (( dual_pane )); then
-        REPLY=' Tab: switch pane | ?: Help and shortcuts | Ctrl+F: filter | F5/F6: transfer to other pane'
+        REPLY=" ${keys[switch]%% *}: switch pane | ${keys[help]%% *}: Help and shortcuts | ${keys[filter]%% *}: filter | ${keys[copy]%% *}/${keys[move]%% *}: transfer to other pane"
     else
-        REPLY=' Arrows: navigate | Ctrl+F: filter | ?: help | F10: quit'
+        REPLY=" ${keys[up]%% *}/${keys[down]%% *}: navigate | ${keys[filter]%% *}: filter | ${keys[help]%% *}: help | ${keys[quit]%% *}: quit"
     fi
 }
 
@@ -666,7 +819,7 @@ draw() {
 
 input_key() {
     local char next code='' n payload
-    KEY=''
+    KEY='' KEY_ALIAS=''
     MOUSE_BTN=0; MOUSE_X=0; MOUSE_Y=0; MOUSE_ACTION=''
     if [[ -n $PENDING_CHAR ]]; then
         char=$PENDING_CHAR; PENDING_CHAR=''
@@ -686,7 +839,7 @@ input_key() {
                 return 0
             fi
             if [[ $next == '.' ]]; then
-                KEY='HIDDEN'; return 0
+                KEY='HIDDEN'; KEY_ALIAS='Alt+.'; return 0
             fi
             if [[ $next != '[' && $next != 'O' ]]; then
                 # Esc quickly followed by a letter: keep
@@ -718,7 +871,7 @@ input_key() {
             case $code in
                 '[A') KEY='UP';; '[B') KEY='DOWN';; '[C') KEY='RIGHT';; '[D') KEY='LEFT';; '[H'|'OH'|'[1~'|'[7~') KEY='HOME';;
                 '[F'|'OF'|'[4~'|'[8~') KEY='END';;
-                '[2~') KEY='F3';;
+                '[2~') KEY='F3'; KEY_ALIAS='Insert';;
                 '[3~') KEY='DELETE';;
                 '[5~') KEY='PAGEUP';; '[6~') KEY='PAGEDOWN';;
                 'OP'|'[11~'|'[[A') KEY='F1';;
@@ -729,27 +882,51 @@ input_key() {
                 '[17~'|'[[F') KEY='F6';;
                 '[18~'|'[[G') KEY='F7';;
                 '[19~'|'[[H') KEY='F8';;
+                '[20~') KEY='F9';;
                 '[21~') KEY='F10';;
+                '[23~') KEY='F11';;
+                '[24~') KEY='F12';;
                 *) KEY='ESC';;
             esac
             ;;
         ''|$'\r'|$'\n') KEY='ENTER';;
         $'\177') KEY='BACK';;
-        $'\b') KEY='HIDDEN';;
-        ' ') KEY='F3';;
-        $'\023') KEY='SYMLINK';;
-        $'\006') KEY='FILTER';;
+        $'\b') KEY='HIDDEN'; KEY_ALIAS='Ctrl+h';;
+        ' ') KEY='F3'; KEY_ALIAS='Space';;
+        $'\023') KEY='SYMLINK'; KEY_ALIAS='Ctrl+s';;
+        $'\006') KEY='FILTER'; KEY_ALIAS='Ctrl+f';;
         $'\t') KEY='TAB';;
         $'\030')
             IFS= read -rsn1 -u9 next || return 1
             case $next in
-                c|C) KEY='ATTRIBUTES';;
-                s|S) KEY='SYMLINK';;
+                c|C) KEY='ATTRIBUTES'; KEY_ALIAS='Ctrl+x,c';;
+                s|S) KEY='SYMLINK'; KEY_ALIAS='Ctrl+x,s';;
                 *) KEY='BAD_CHORD';;
             esac
             ;;
         *) KEY=$char;;
     esac
+}
+
+read_pane_key() {
+    local physical control letters=abcdefghijklmnopqrstuvwxyz
+    input_key || return 1
+    physical=${KEY_ALIAS:-$KEY}
+    case $physical in
+        UP|DOWN|LEFT|RIGHT|HOME|END|ENTER|TAB|ESC|DELETE)
+            physical=${physical,,}; physical=${physical^};;
+        PAGEUP) physical=PageUp;;
+        PAGEDOWN) physical=PageDown;;
+        BACK) physical=Backspace;;
+        MOUSE|BAD_CHORD) KEY=${physical,,}; return 0;;
+        [[:cntrl:]])
+            printf -v control '%d' "'$physical"
+            if (( control >= 1 && control <= 26 )); then
+                physical=Ctrl+${letters:control-1:1}
+            fi
+            ;;
+    esac
+    KEY=${pane_keys[$physical]-}
 }
 
 # Raw mode input: no dependencies on read -e/readline or dialog.
@@ -893,7 +1070,7 @@ transfer_items() {
     fi
     if [[ $mode == move ]]; then
         for src in "${targets[@]}"; do
-            if is_archive_path "$src"; then notice='Read-only archive: use F5 to copy its contents.'; return; fi
+            if is_archive_path "$src"; then notice="Read-only archive: use ${keys[copy]%% *} to copy its contents."; return; fi
         done
     fi
     if is_remote_path "${targets[0]}"; then
@@ -2148,7 +2325,7 @@ delete_saved_connection() {
 
 connect_remote() {
     local protocol=$1 remote_address=${2:-} bookmark_path=${3:-/} remote_password='' password_fd result mount_path status
-    local profile_dir=${XDG_CONFIG_HOME:-$HOME/.config}/fm
+    local profile_dir=$config_dir
     if [[ -z $remote_address && -r $profile_dir/last-$protocol ]]; then
         IFS= read -r remote_address < "$profile_dir/last-$protocol"
     fi
@@ -2331,40 +2508,40 @@ handle_mouse() {
 perform_key() {
     if is_archive_path "$cwd"; then
         case $1 in
-            F1|F2|F4|F6|F7|F8|ATTRIBUTES|SYMLINK)
-                notice='Read-only archive: use F5 to copy its contents.'; return 0;;
+            menu|rename|edit|move|mkdir|delete|attributes|link)
+                notice="Read-only archive: use ${keys[copy]%% *} to copy its contents."; return 0;;
         esac
     fi
     if [[ $cwd == "$connections_root" ]]; then
         case $1 in
-            F2)
+            rename)
                 if [[ ${entries[cursor]} == "$shortcuts_dir/"* && -L ${entries[cursor]} ]]; then rename_item
                 else rename_saved_connection; fi
                 return 0;;
-            SYMLINK) create_symlink; return 0;;
-            F8) delete_saved_connection; return 0;;
-            UP|DOWN|LEFT|RIGHT|BACK|HOME|END|PAGEUP|PAGEDOWN|ENTER|TAB|HIDDEN|F10|ESC|'?'|k|j|h|l|r|R|q|Q) ;;
+            link) create_symlink; return 0;;
+            delete) delete_saved_connection; return 0;;
+            up|down|open|parent|first|last|page_up|page_down|switch|hidden|quit|clear|help|refresh|'') ;;
             *) notice='Choose This PC, SSH or FTP.'; return 0;;
         esac
     fi
-    if [[ ( -n $filter || -n $content_filter ) && ( $1 == ENTER || $1 == RIGHT ) ]] && (( ${#entries[@]}<=1 )); then
-        notice='No matches: Ctrl+F edits, Esc clears the filter.'; return 0
+    if [[ ( -n $filter || -n $content_filter ) && $1 == open ]] && (( ${#entries[@]}<=1 )); then
+        notice="No matches: ${keys[filter]%% *} edits, ${keys[clear]%% *} clears the filter."; return 0
     fi
     case $1 in
-        ENTER|RIGHT|l|F1|F2|F3|F4|F5|F6|F7|F8|ATTRIBUTES|SYMLINK) clear_filter;;
+        open|menu|rename|select|edit|copy|move|mkdir|delete|attributes|link) clear_filter;;
     esac
     case $1 in
-        UP|k) ((cursor>0)) && ((cursor-=1));;
-        DOWN|j) ((cursor+1<${#entries[@]})) && ((cursor+=1));;
-        PAGEUP) ((cursor-=visible)); ((cursor<0)) && cursor=0;;
-        PAGEDOWN) ((cursor+=visible)); ((cursor>=${#entries[@]})) && cursor=$((${#entries[@]}-1));;
-        HOME) cursor=0;;
-        END) cursor=$((${#entries[@]}-1));;
-        ENTER|RIGHT|l) enter_dir;;
-        LEFT|h|BACK) go_parent;;
-        TAB) switch_pane;;
-        FILTER) filter_items;;
-        HIDDEN)
+        up) ((cursor>0)) && ((cursor-=1));;
+        down) ((cursor+1<${#entries[@]})) && ((cursor+=1));;
+        page_up) ((cursor-=visible)); ((cursor<0)) && cursor=0;;
+        page_down) ((cursor+=visible)); ((cursor>=${#entries[@]})) && cursor=$((${#entries[@]}-1));;
+        first) cursor=0;;
+        last) cursor=$((${#entries[@]}-1));;
+        open) enter_dir;;
+        parent) go_parent;;
+        switch) switch_pane;;
+        filter) filter_items;;
+        hidden)
             show_hidden=$((1-show_hidden))
             search_counts=()
             if [[ $cwd != "$connections_root" ]]; then cursor=1; scroll=0; fi
@@ -2372,28 +2549,34 @@ perform_key() {
             if (( show_hidden )); then notice='Hidden files visible.'
             else notice='Hidden files hidden.'; fi
             ;;
-        F1) user_menu;;
-        '?') show_help;;
-        F2) rename_item;;
-        F3)
+        menu) user_menu;;
+        help) show_help;;
+        rename) rename_item;;
+        select)
             select_current
             if [[ ${entries[cursor]} != '..' ]]; then
                 ((cursor+1<${#entries[@]})) && ((cursor+=1))
             fi
             ;;
-        F4) edit_item;;
-        F5) transfer_items copy;;
-        F6) transfer_items move;;
-        F7) new_dir;;
-        F8) delete_items;;
-        ATTRIBUTES) attributes_items;;
-        SYMLINK) create_symlink;;
-        BAD_CHORD) notice='Ctrl+X: C for attributes, S for symbolic link.';;
-        r|R) reload; notice='List refreshed.';;
-        ESC)
+        edit) edit_item;;
+        copy) transfer_items copy;;
+        move) transfer_items move;;
+        mkdir) new_dir;;
+        delete) delete_items;;
+        attributes) attributes_items;;
+        link) create_symlink;;
+        bad_chord)
+            if [[ ${pane_keys[Ctrl+x,c]-} == attributes && ${pane_keys[Ctrl+x,s]-} == link ]]; then
+                notice='Ctrl+X: C for attributes, S for symbolic link.'
+            else
+                notice='Unknown Ctrl+X chord.'
+            fi
+            ;;
+        refresh) reload; notice='List refreshed.';;
+        clear)
             if [[ -n $filter || -n $content_filter ]]; then clear_filter
-            else notice='Press F10 to quit.'; fi;;
-        F10) return 1;;
+            else notice="Press ${keys[quit]%% *} to quit."; fi;;
+        quit) return 1;;
         *) ;;
     esac
     return 0
@@ -2403,13 +2586,13 @@ reload
 (( ${#entries[@]} > 1 )) && cursor=1
 while :; do
     draw
-    if ! input_key; then
+    if ! read_pane_key; then
         if (( resized )); then resized=0; continue; fi
         break
     fi
     if (( resized )); then resized=0; draw; fi
     if (( rows < 12 || cols < 35 )); then
-        [[ $KEY == F10 ]] && break
+        [[ $KEY == quit ]] && break
         continue
     fi
     # Batch queued navigation, then draw once.
@@ -2417,18 +2600,18 @@ while :; do
     navigation_count=0
     while (( navigation_count < 256 )) && IFS= read -rt 0 -u9; do
         case $KEY in
-            UP|DOWN|PAGEUP|PAGEDOWN|HOME|END|j|k) ;;
+            up|down|page_up|page_down|first|last) ;;
             *) break;;
         esac
         perform_key "$KEY"
         ((navigation_count+=1))
-        input_key || break
+        read_pane_key || break
     done
     (( navigation_count )) && draw
-    if [[ $KEY == MOUSE ]]; then
+    if [[ $KEY == mouse ]]; then
         KEY=''
         handle_mouse
-        if [[ $KEY == F10 ]]; then break; fi
+        if [[ $KEY == quit ]]; then break; fi
         [[ -n $KEY ]] && perform_key "$KEY" || true
         continue
     fi

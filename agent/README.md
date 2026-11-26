@@ -97,7 +97,7 @@ Missing sources must never fall back to the highlighted destination file.
 for the active pane, including broken links. `draw` keeps `painted_status` separate
 from notice, redrawing only when changed; operation messages are not overwritten.
 
-`input_key` maps Esc followed within 0.50 seconds by 1…9/0 to F1…F9/F10 (F9 unused),
+`input_key` maps Esc followed within 0.50 seconds by 1…9/0 to F1…F9/F10 (F9 unused by default),
 and CSI 2~ (Ins) to F3. Esc alone cancels after timeout. F3/Ins/Space mark and advance;
 .. cannot be marked and the last row stops the cursor. `select_current` does not
 advance, preserving mouse behavior. On scroll, redraw only active rows without
@@ -105,6 +105,13 @@ load_pane/reload on the other pane. The main loop batches up to 256 queued navig
 keys, preserving and executing the first other command. The filter dialog reads
 characters independently of this loop. Test decoding, delayed Esc+digit, selection
 bounds, queued bursts and a following rename in one/two panes.
+
+`default_config` supplies the palette and pane bindings. `load_config` installs
+those defaults atomically on first interactive launch under XDG config and
+reads `fm.conf` as data. `read_pane_key` maps physical keys to pane commands.
+Dialogs read `input_key` directly. Keep the function bar's mouse hitboxes tied to
+command names, and use effective bindings in help. PTY tests use temporary
+configuration directories.
 
 ## MC commands menu
 

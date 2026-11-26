@@ -75,6 +75,35 @@ ABFM_ASCII=1 fm
 `NO_COLOR` also disables colors. With colors disabled, `>` marks the row under
 the cursor. Unicode frames depend on a UTF-8 locale.
 
+## Configuration
+
+On its first interactive launch, `fm` creates `~/.config/fm/fm.conf` with the
+palette and pane shortcuts listed below. If `XDG_CONFIG_HOME` is set, the file
+is `$XDG_CONFIG_HOME/fm/fm.conf`. Edit it and restart `fm` to apply your changes.
+An existing file is preserved. Omitted or invalid settings use the built-in
+values. Lines starting with `#` are comments.
+
+```ini
+[theme]
+cursor=38;5;255;48;5;24
+
+[keys]
+rename=F9 Ctrl+g
+```
+
+Theme values are ANSI SGR parameters. In the example, `38;5;255` sets the
+foreground to color 255 and `48;5;24` sets the background to color 24.
+`NO_COLOR` and `ABFM_NO_COLOR=1` still disable colors.
+
+List alternative keys for an action separated by spaces. Use the names in the
+generated file, `F1` through `F12`, single printable ASCII characters, or
+`Ctrl+letter` for control keys available in the terminal. Use `Enter`, `Tab`,
+`Backspace` and `Esc` for those physical keys. `Ctrl+x,c` means Ctrl+X followed
+by C. Customized bindings take precedence over defaults. If two custom actions
+share a key, the later action in the generated list owns it. `F10` remains
+available if a conflict leaves Quit without a key. The help window and command
+bar show the active bindings. Dialog editing keys keep their standard behavior.
+
 ## Included editor: fmedit
 
 The repository also includes `fmedit`, a standalone Bash terminal editor, its
