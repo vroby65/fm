@@ -1838,13 +1838,20 @@ def test_f4_editor_interactive():
 def test_f4_bundled_fmedit_save_and_return():
     with tempfile.TemporaryDirectory() as tmp:
         root = pathlib.Path(tmp)
-        target = root / "a file.txt"
+        work = root / "work"
+        work.mkdir()
+        target = work / "a file.txt"
         target.write_text("before")
         editor = pathlib.Path(SCRIPT).with_name("fmedit")
-        session = Session(root, env={"EDITOR": str(editor)})
+        config_dir = root / "config"
+        config = config_dir / "fm" / "fm.conf"
+        config.parent.mkdir(parents=True)
+        config.write_text("[theme]\ntitle=33;45\n")
+        session = Session(work, env={"EDITOR": str(editor), "XDG_CONFIG_HOME": str(config_dir)})
         try:
+            start = len(session.output)
             session.key(F4)
-            assert b"fmedit" in session.output
+            assert b"\x1b[0;33;45m fmedit" in session.output[start:]
             session.key(b"\x01")  # Select all in the real bundled editor.
             session.type("after")
             session.key(F10)  # Save and return to fm.
@@ -1852,7 +1859,7 @@ def test_f4_bundled_fmedit_save_and_return():
             session.key(F7)
             session.type("after-editor")
             session.key(ENTER)
-            assert (root / "after-editor").is_dir()
+            assert (work / "after-editor").is_dir()
         finally:
             session.close()
 

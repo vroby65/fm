@@ -15,8 +15,10 @@ changes to both branches and update the editor guide in each branch’s language
   Python standard library.
 - User installation: `install -Dm755 fmedit "$HOME/.local/bin/fmedit"`.
 
-The ANSI `Z_*` palette matches `fm` for the editor, selection, bars, prompts and
-help. Style changes must retain an explicit background.
+`z_theme` reads the same `[theme]` settings as `fm` during startup. Keep the
+validation and mapped defaults in sync with `fm`. Syntax accents and line
+numbers apply foreground styles over the panel background. In monochrome mode,
+text selection uses reverse video.
 
 Buffer changes must respect selection and undo/redo history. History stores
 replaced and inserted ranges, edit location and cursor, never full buffer copies.

@@ -53,8 +53,11 @@ intercept function keys or Shift+arrows.
 
 ## Behavior
 
-- Palette matches `fm`: dark gray background, muted yellow text and teal
-  selection; bars, prompts and help use the same colors as `fm`.
+- At startup, `fmedit` reads `[theme]` from `~/.config/fm/fm.conf` or
+  `$XDG_CONFIG_HOME/fm/fm.conf` when set. The editor uses `panel`, `title`,
+  `cursor` (text selection), `status`, `notice` and `dialog` from that file.
+  Missing or invalid values fall back to the default `fm` palette. `NO_COLOR`
+  and `ABFM_NO_COLOR=1` disable colors.
 - Line numbers, vertical and horizontal scrolling, and a modification indicator.
   A line index avoids scanning the document on every movement; rendering reads
   the visible page directly.

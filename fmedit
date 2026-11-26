@@ -4,16 +4,42 @@
 Z_VERSION=0.1.0
 Z_HISTORY_LIMIT=100
 
-# Same ANSI 256-color palette as fm.
-Z_PANEL=$'\e[0;38;5;144;48;5;237m'
-Z_TITLE=$'\e[1;38;5;144;48;5;237m'
-Z_COMMENT=$'\e[0;38;5;250;48;5;237m'
-Z_STRING=$'\e[0;38;5;120;48;5;237m'
-Z_VARIABLE=$'\e[0;38;5;117;48;5;237m'
-Z_SELECTION=$'\e[0;38;5;252;48;5;23m'
-Z_STATUS=$'\e[0;38;5;236;48;5;250m'
-Z_NOTICE=$'\e[0;38;5;255;48;5;237m'
-Z_DIALOG=$'\e[0;38;5;252;48;5;239m'
+z_theme() {
+    if [[ -n ${NO_COLOR:-} || ${ABFM_NO_COLOR:-0} == 1 || ${TERM:-} == dumb ]]; then
+        Z_PANEL=$'\e[0m'; Z_TITLE=$Z_PANEL; Z_STATUS=$Z_PANEL; Z_NOTICE=$Z_PANEL; Z_DIALOG=$Z_PANEL
+        Z_SELECTION=$'\e[7m'; Z_COMMENT=''; Z_STRING=''; Z_VARIABLE=''
+        return
+    fi
+
+    local file=${XDG_CONFIG_HOME:-$HOME/.config}/fm/fm.conf LC_ALL=C
+    local line name value variable in_theme=0
+    local assignment='^([a-z_]+)[[:blank:]]*=[[:blank:]]*(.*)$'
+    local sgr='^[0-9]{1,3}(;[0-9]{1,3})*$'
+    local -A styles=(
+        [panel]='38;5;144;48;5;237' [title]='1;38;5;144;48;5;237'
+        [cursor]='38;5;252;48;5;23' [status]='38;5;236;48;5;250'
+        [notice]='38;5;255;48;5;237' [dialog]='0;38;5;252;48;5;239'
+    )
+    if [[ -f $file && -r $file ]]; then
+        while read -r line || [[ -n $line ]]; do
+            line=${line%$'\r'}
+            case $line in
+                '[theme]') in_theme=1; continue;;
+                '['*']') in_theme=0; continue;;
+            esac
+            (( in_theme )) && [[ $line =~ $assignment ]] || continue
+            name=${BASH_REMATCH[1]}; value=${BASH_REMATCH[2]}
+            if [[ ${styles[$name]+known} && $value =~ $sgr ]]; then styles[$name]=$value; fi
+        done < "$file"
+    fi
+    for name in "${!styles[@]}"; do
+        variable=Z_${name^^}
+        [[ $name == cursor ]] && variable=Z_SELECTION
+        printf -v "$variable" '\e[0;%sm' "${styles[$name]#0;}"
+    done
+    # Foreground accents inherit the configured panel background.
+    Z_COMMENT=$'\e[38;5;250m'; Z_STRING=$'\e[38;5;120m'; Z_VARIABLE=$'\e[38;5;117m'
+}
 
 z_reset() {
     text='' saved='' file='' pos=0 anchor=-1 clipboard=''
@@ -491,6 +517,7 @@ z_main() {
     if (( $# )) && ! z_load "$1"; then printf 'fmedit: %s\n' "$message" >&2; return 1; fi
     if ! { exec 3<> /dev/tty; } 2>/dev/null; then printf 'fmedit: an interactive terminal is required.\n' >&2; return 1; fi
     tty_state=$(stty -g <&3) || { exec 3>&-; return 1; }
+    z_theme
     trap z_cleanup EXIT
     trap 'exit 129' HUP
     trap 'exit 130' INT

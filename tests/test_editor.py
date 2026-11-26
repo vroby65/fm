@@ -166,14 +166,14 @@ z_redo; z_redo; z_redo; eq "$text" abcde
 
 
 class Terminal:
-    def __init__(self, *args):
+    def __init__(self, *args, env=None):
         state_read, state_write = os.pipe()
         self.pid, self.master = pty.fork()
         if self.pid == 0:
             os.close(state_read)
             os.write(state_write, json.dumps(termios.tcgetattr(0), default=lambda x: list(x)).encode())
             os.close(state_write)
-            os.execvpe("bash", ["bash", str(EDITOR), *map(str, args)], {**os.environ, "TERM": "xterm-256color", "LC_ALL": "C.UTF-8"})
+            os.execvpe("bash", ["bash", str(EDITOR), *map(str, args)], {**os.environ, "TERM": "xterm-256color", "LC_ALL": "C.UTF-8", **(env or {})})
         os.close(state_write)
         self.initial = json.loads(os.read(state_read, 8192))
         os.close(state_read)
@@ -238,11 +238,43 @@ class TerminalTests(unittest.TestCase):
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
         self.path = Path(self.directory.name) / "test.sh"
+        self.config_dir = Path(self.directory.name) / "config"
 
-    def terminal(self, *args):
-        terminal = Terminal(*args)
+    def terminal(self, *args, **env):
+        terminal = Terminal(*args, env={"XDG_CONFIG_HOME": str(self.config_dir), "NO_COLOR": "", "ABFM_NO_COLOR": "", **env})
         self.addCleanup(terminal.close)
         return terminal
+
+    def test_reads_shared_fm_theme(self):
+        config = self.config_dir / "fm" / "fm.conf"
+        config.parent.mkdir(parents=True)
+        config.write_text("[theme]\npanel=38;5;101;48;5;234\ntitle=31\ncursor=48;5;61\n"
+                          "status=32\nnotice=34\ndialog=35\n[keys]\npanel=36\n")
+        self.path.write_text("# comment\n")
+        terminal = self.terminal(self.path)
+        self.assertIn(b"\x1b[0;38;5;101;48;5;234m\x1b[38;5;250m", terminal.output)
+        self.assertIn(b"\x1b[0;31m fmedit", terminal.output)
+        self.assertIn(b"\x1b[0;32m F1 help", terminal.output)
+        self.assertIn(b"\x1b[0;34mF1: commands", terminal.output)
+        terminal.send(b"\x01")
+        terminal.until(b"\x1b[0;48;5;61m# comment")
+        terminal.send(b"\x06")
+        terminal.until(b"\x1b[0;35mFind:")
+        terminal.send(b"\x1b")
+        terminal.send(b"\x11")
+        self.assertEqual(terminal.finish(), 0)
+
+    def test_monochrome_selection_with_shared_theme(self):
+        config = self.config_dir / "fm" / "fm.conf"
+        config.parent.mkdir(parents=True)
+        config.write_text("[theme]\npanel=38;5;101;48;5;234\n")
+        self.path.write_text("selected")
+        terminal = self.terminal(self.path, ABFM_NO_COLOR="1")
+        terminal.send(b"\x01")
+        terminal.until(b"\x1b[7mselected")
+        self.assertNotIn(b";5;", terminal.output)
+        terminal.send(b"\x11")
+        self.assertEqual(terminal.finish(), 0)
 
     def test_typing_keys_save_and_restore(self):
         terminal = self.terminal(self.path)

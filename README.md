@@ -94,6 +94,7 @@ rename=F9 Ctrl+g
 Theme values are ANSI SGR parameters. In the example, `38;5;255` sets the
 foreground to color 255 and `48;5;24` sets the background to color 24.
 `NO_COLOR` and `ABFM_NO_COLOR=1` still disable colors.
+`fmedit` reads the same theme, including `cursor` for text selection.
 
 List alternative keys for an action separated by spaces. Use the names in the
 generated file, `F1` through `F12`, single printable ASCII characters, or
