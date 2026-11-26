@@ -12,8 +12,10 @@ né dipendenze ncurses. Consultare `../FMEDIT.md` per comandi e limiti supportat
   pseudo-terminale, con la sola libreria standard Python.
 - Installazione utente: `install -Dm755 fmedit "$HOME/.local/bin/fmedit"`.
 
-La palette ANSI `Z_*` riprende i colori di `fm` per editor, selezione, barre,
-prompt e aiuto; ogni cambio di stile deve mantenere lo sfondo esplicito.
+`z_theme` legge all’avvio le stesse impostazioni `[theme]` di `fm`. Mantenere
+allineati validazione e valori predefiniti. I numeri di riga e l’evidenziazione
+della sintassi applicano il colore del testo sullo sfondo del pannello. In
+modalità monocromatica la selezione del testo usa i colori invertiti.
 
 Le modifiche al buffer devono rispettare selezione e cronologia undo/redo.
 La cronologia conserva intervalli sostituiti e inseriti, posizione della modifica

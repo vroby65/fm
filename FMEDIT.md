@@ -48,7 +48,11 @@ alcune applicazioni intercettano i tasti funzione o Shift+frecce.
 
 ## Comportamento
 
-- Palette come fm: sfondo grigio scuro, testo giallo tenue e selezione petrolio.
+- All’avvio `fmedit` legge `[theme]` da `~/.config/fm/fm.conf` o da
+  `$XDG_CONFIG_HOME/fm/fm.conf` se la variabile è impostata. L’editor usa
+  `panel`, `title`, `cursor` per la selezione del testo, `status`, `notice` e
+  `dialog`. Per i valori assenti o non validi usa la palette predefinita di
+  `fm`. `NO_COLOR` e `ABFM_NO_COLOR=1` disabilitano i colori.
 - Numeri di riga, scorrimento verticale/orizzontale e indicatore di modifica.
   Un indice evita di scandire il documento a ogni movimento; il rendering legge
   direttamente le righe visibili.

@@ -86,6 +86,7 @@ rename=F9 Ctrl+g
 Il tema usa i parametri ANSI SGR. Nell'esempio `38;5;255` imposta il colore del
 testo a 255 e `48;5;24` imposta lo sfondo a 24. `NO_COLOR` e `ABFM_NO_COLOR=1`
 continuano a disabilitare i colori.
+`fmedit` legge lo stesso tema e usa `cursor` per la selezione del testo.
 
 Separa con spazi le scorciatoie alternative per la stessa azione. Puoi usare i
 nomi nel file generato, i tasti da `F1` a `F12`, singoli caratteri ASCII
