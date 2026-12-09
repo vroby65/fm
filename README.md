@@ -43,11 +43,11 @@ that branch. Only downloading requires `curl`.
 
 ### fm.kui
 
-`fm.kui` uses KittyUI to draw the file manager and its dialogs in a Kitty-compatible
-terminal. It shares the file operations, shortcuts, profiles, bookmarks and
-configuration of `fm`. The two programs can be started independently.
+`fm.kui` uses KittyUI for rounded panes, action buttons and dialogs in a
+Kitty-compatible terminal. It shares the file operations, shortcuts, profiles,
+bookmarks and configuration of `fm`. The two programs can be started independently.
 
-Build [KittyUI](https://github.com/vroby65/kittyui) with `--grid-stream` support,
+Build [KittyUI](https://github.com/vroby65/kittyui) with `CellGrid` surfaces and `--grid-stream` support,
 then start the following command inside Kitty or Kitilix.
 
 ```bash

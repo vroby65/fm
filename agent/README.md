@@ -6,6 +6,8 @@ Bash 4+ script using stty, GNU commands and /dev/tty, without TUI libraries.
 `fm.kui` is the KittyUI entry point for the same file manager. Drawing helpers
 in `fm` supply positioned text and style to `fm.kui.bash`, which batches the
 updates into OpenUI `CellGrid` documents. KittyUI sends graphics to the terminal.
+The `Surface` list provides the rounded panes, selection, buttons and dialogs.
+Keep their bounds aligned with the cell coordinates used by mouse input.
 Keep the keyboard and mouse hitboxes in the shared file manager and share
 `fm.conf`, profiles and bookmarks. The renderer must acknowledge clearing its
 image before editors, executables, pagers or sudo use the terminal. Password

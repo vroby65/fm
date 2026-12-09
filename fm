@@ -13,7 +13,7 @@ fi
 
 config_dir=${XDG_CONFIG_HOME:-$HOME/.config}/fm
 declare -a color_names=() key_names=()
-declare -A colors=() default_keys=() keys=() pane_keys=()
+declare -A colors=() default_colors=() default_keys=() keys=() pane_keys=()
 
 default_config() {
     cat <<'CONF'
@@ -86,7 +86,10 @@ read_config() {
         name=${BASH_REMATCH[1]}; value=${BASH_REMATCH[2]}
         case $section in
             '[theme]')
-                if [[ $mode == defaults ]]; then color_names+=("$name"); fi
+                if [[ $mode == defaults ]]; then
+                    color_names+=("$name")
+                    default_colors[$name]=$value
+                fi
                 if [[ ( $mode == defaults || ${colors[$name]+known} ) && $value =~ $sgr ]]; then
                     colors[$name]=$value
                 fi
@@ -242,6 +245,7 @@ declare -a entries=() targets=()
 declare -A marks=()
 declare -a action_keys=() action_starts=() action_ends=()
 notice="Lynx: ${keys[up]%% *}/${keys[down]%% *} select, ${keys[open]%% *} opens, ${keys[parent]%% *} goes back. ${keys[quit]%% *} exits."
+if (( kui_mode )); then notice=''; fi
 cursor=0
 scroll=0
 rows=24 cols=80 visible=12 inner=78
@@ -287,6 +291,7 @@ init_theme() {
         fi
     done
 
+    if (( kui_mode && USE_COLOR )); then kui_theme; fi
     if (( USE_UNICODE )); then
         C_TL='┌'; C_TR='┐'; C_BL='└'; C_BR='┘'; C_H='─'; C_V='│'; C_LT='├'; C_RT='┤'
     fi
@@ -390,13 +395,24 @@ ui_caret() {
 line_text() {
     local s=$1 style=${2:-}
     fit "$s" "$inner"
-    ui_write "$CLR_BORDER" '%s' "$C_V"
+    if (( kui_mode )); then ((kui_column+=1))
+    else ui_write "$CLR_BORDER" '%s' "$C_V"; fi
     ui_write "${style:-$CLR_PANEL}" '%-*s' "$inner" "$REPLY"
-    ui_write "$CLR_BORDER" '%s' "$C_V"
+    if (( ! kui_mode )); then ui_write "$CLR_BORDER" '%s' "$C_V"; fi
     ui_next
 }
 border() {
     local kind=${1:-mid} left right d
+    if (( kui_mode )); then
+        if [[ $kind == top ]]; then
+            local role=panel
+            if (( ${drawing_pane:-active_pane} == active_pane )); then role=active; fi
+            kui_surface kui_chrome "$role" 1.25 "$kui_column.35" "$((visible+3)).4" "$((inner+1)).3"
+            kui_surface kui_chrome rule 3.94 "$((kui_column+1)).0" 0.045 "$inner"
+        fi
+        if [[ $kind != bottom ]]; then ui_next; fi
+        return 0
+    fi
     printf -v d '%*s' "$inner" ''
     d=${d// /$C_H}
     case $kind in
@@ -480,20 +496,20 @@ switch_pane() {
 }
 
 filter_items() {
-    local name=$filter text=$content_filter focus=0 pos=${#filter} key value width offset style i x y
+    local name=$filter text=$content_filter focus=0 pos=${#filter} key value width offset style role i x y
     while :; do
         modal_frame 'Filter' 72 12
         width=$((modal_w-8))
         for i in 0 1; do
             if (( i == 0 )); then value=$name; else value=$text; fi
-            style=$CLR_DIALOG; offset=0
+            style=$CLR_DIALOG; role=field; offset=0
             if (( focus == i )); then
-                style=$CLR_CURSOR
+                style=$CLR_CURSOR; role=focus
                 (( pos>=width )) && offset=$((pos-width+1))
             fi
             if (( i == 0 )); then modal_line 1 'File name:' "$CLR_DIALOG_TITLE"
             else modal_line 4 'Content text:' "$CLR_DIALOG_TITLE"; fi
-            modal_text "$((2+i*3))" 4 "$width" "${value:offset:width}" "$style"
+            modal_text "$((2+i*3))" 4 "$width" "${value:offset:width}" "$style" "$role"
         done
         modal_line 7 'Tab: field  Enter: search  Esc: cancel'
         modal_rule 8
@@ -660,7 +676,8 @@ render_actions() {
     (( inner < 55 )) && gap=1
     spare=$((inner-used-gap*(${#segs[@]}-1)))
     for seg in "${segs[@]}"; do ((spare-=${#seg})); done
-    ui_write "$CLR_BORDER" '%s' "$C_V"
+    if (( kui_mode )); then ((kui_column+=1))
+    else ui_write "$CLR_BORDER" '%s' "$C_V"; fi
     ui_write "$CLR_FOOTER" ' '
     for idx in "${!segs[@]}"; do
         seg=${segs[idx]}
@@ -688,6 +705,9 @@ render_actions() {
                 hotkey=${hotkey#F}
             fi
         fi
+        if (( kui_mode && inner >= 113 )); then
+            hotkey=${hotkey#\[}; hotkey=${hotkey%\]}
+        fi
         if (( ${#hotkey} > ${#prefix}+spare )); then hotkey=''; fi
         ((spare+=${#prefix}-${#hotkey}))
         ui_write "$CLR_HOTKEY" '%s' "$hotkey"
@@ -695,13 +715,16 @@ render_actions() {
         ((used+=${#hotkey}+${#suffix}))
         action_starts[idx]=$start
         action_ends[idx]=$((used+1))
+        if (( kui_mode )); then
+            kui_surface kui_chrome button "$actions_y.10" "$((start-1)).65" 0.80 "$((used+2-start)).7"
+        fi
     done
     width=$((inner-used))
     if (( width > 0 )); then
         if (( kui_mode )); then ui_write "$CLR_FOOTER" '%*s' "$width" ''
         else printf '%*s' "$width" '' >&9; fi
     fi
-    ui_write "$CLR_BORDER" '%s' "$C_V"
+    if (( ! kui_mode )); then ui_write "$CLR_BORDER" '%s' "$C_V"; fi
     ui_next
 }
 
@@ -712,8 +735,13 @@ entry_columns() {
     name=$REPLY
     fit "$bytes" 10
     if (( kui_mode )); then
-        printf -v name '%s%*s%s%10s%s%-16s' "$name" "$((name_width-${#name}))" '' \
-            "$C_V" "$REPLY" "$C_V" "$modified"
+        local meta_style=$CLR_STATUS
+        if [[ $style == "$CLR_HEADER" ]] || (( ! USE_COLOR )); then meta_style=$style; fi
+        ((kui_column+=1))
+        ui_write "$style" '%-*s' "$name_width" "$name"
+        ui_write "$meta_style" ' %10s %-16s' "$REPLY" "$modified"
+        ui_next
+        return
     else
         printf -v name '%-*s%s%10s%s%-16s' "$name_width" "$name" "$C_V" "$REPLY" "$C_V" "$modified"
     fi
@@ -764,6 +792,14 @@ paint_entry() {
         kind='*'; row_style=$CLR_EXEC
     fi
     [[ -v marks["$item"] ]] && row_style=$CLR_MARKED
+    if (( kui_mode && USE_UNICODE )); then
+        case $kind in
+            /) if [[ $item == .. ]]; then kind='↰'; else kind='▰'; fi;;
+            @) kind='↗';;
+            '*') kind='▸';;
+            ' ') kind='▤';;
+        esac
+    fi
     if (( idx == cursor && ${drawing_pane:-$active_pane} == active_pane )); then
         (( USE_COLOR )) || pointer='>'
         row_style=$CLR_CURSOR
@@ -779,6 +815,7 @@ paint_entry() {
         if (( ${#bytes} > 10 )); then bytes=$(numfmt --to=iec --suffix=B "$bytes"); fi
         printf -v modified '%(%d/%m/%Y %H:%M)T' "$epoch"
     fi
+    if (( kui_mode )); then kind+=' '; fi
     entry_columns "$pointer$selected $kind$label" "$bytes" "$modified" "$row_style"
 }
 
@@ -792,7 +829,7 @@ draw_panel() {
     sync_scroll
     display_path "$cwd"
     title=" $REPLY"
-    (( drawing_pane == active_pane )) && title=" * $REPLY"
+    (( drawing_pane == active_pane && ! kui_mode )) && title=" * $REPLY"
     [[ -n $filter || -n $content_filter ]] && title+=" [Filter: $filter${content_filter:+ | Text: $content_filter}]"
     ui_at 1 "$pane_x"
     border top
@@ -843,6 +880,7 @@ draw() {
     if (( rows < 12 || cols < 35 )); then
         if (( kui_mode )); then
             kui_reset=1
+            kui_chrome=() kui_selection=() kui_popup=() kui_caret=null
             ui_at 1 1
             ui_write '' 'Terminal too small (minimum 35x12).'
         else
@@ -857,10 +895,22 @@ draw() {
     actions_y=$((visible+5))
     notice_y=$((visible+7))
     selection_status; status_text=$REPLY
+    if (( kui_mode )); then
+        kui_popup=() kui_selection=()
+        if (( cursor >= scroll && cursor < scroll+visible )); then
+            kui_surface kui_selection selection "$((items_y+cursor-scroll)).10" "$pane_x.80" \
+                0.80 "$((pane_width-2)).4"
+        fi
+    fi
 
     if (( needs_full || rows != painted_rows || cols != painted_cols )); then
         # Rewrite at fixed positions without clearing the entire screen.
         # The bottom border emits no CRLF, preventing terminal scrolling.
+        if (( kui_mode )); then
+            kui_chrome=()
+            kui_surface kui_chrome canvas 1 1 "$rows" "$cols"
+            kui_surface kui_chrome toolbar "$((actions_y-1)).88" 1.35 3.75 "$((cols-1)).3"
+        fi
         if (( dual_pane )); then
             draw_dual
         else
@@ -1391,6 +1441,16 @@ modal_frame() {
     modal_y=$(((rows-modal_h)/2+1))
     modal_buttons_x=$(((modal_w-25)/2))
     modal_buttons_row=$((modal_h-3))
+    if (( kui_mode )); then
+        kui_popup=()
+        kui_surface kui_popup popup "$modal_y.12" "$modal_x.25" "$((modal_h-1)).76" "$((modal_w-1)).5"
+        for ((i=0; i<modal_h; i++)); do
+            ui_at "$((modal_y+i))" "$modal_x"
+            ui_write '' '%*s' "$modal_w" ''
+        done
+        modal_text 0 2 "$((modal_w-4))" "$title" "$CLR_DIALOG_TITLE"
+        return
+    fi
     printf -v d '%*s' "$((modal_w-2))" ''
     d=${d// /$C_H}
     ui_at "$modal_y" "$modal_x"
@@ -1412,22 +1472,36 @@ modal_text() {
     local line=$1 column=$2 width=$3 content=$4 style=${5:-$CLR_DIALOG}
     fit "$content" "$width"
     ui_at "$((modal_y+line))" "$((modal_x+column))"
+    if (( kui_mode )) && [[ -n ${6:-} ]] && (( width > 0 )); then
+        kui_surface kui_popup "$6" "$kui_row.08" "$((kui_column-1)).72" 0.84 "$width.0"
+    fi
     ui_write "$style" '%-*s' "$width" "$REPLY"
     if (( ! kui_mode )); then printf '%s' "$CLR_RESET" >&9; fi
 }
 
 modal_line() {
-    modal_text "$1" 2 "$((modal_w-4))" "$2" "${3:-$CLR_DIALOG}"
+    modal_text "$1" 2 "$((modal_w-4))" "$2" "${3:-$CLR_DIALOG}" "${4:-}"
 }
 
 modal_rule() {
     local line=$1 d
+    if (( kui_mode )); then
+        kui_surface kui_popup rule "$((modal_y+line)).48" "$((modal_x+2))" 0.06 "$((modal_w-4))"
+        return
+    fi
     printf -v d '%*s' "$((modal_w-2))" ''
     modal_text "$line" 0 "$modal_w" "$C_LT${d// /$C_H}$C_RT"
 }
 
 modal_box() {
     local x=$1 width=$2 title=$3 bottom=$4 top=${5:-3} i d
+    if (( kui_mode )); then
+        if (( bottom > top )); then
+            kui_surface kui_popup panel "$((modal_y+top)).06" "$((modal_x+x))" "$((bottom-top)).86" "$width"
+            modal_text "$top" "$((x+2))" "$((width-4))" "$title" "$CLR_DIALOG_TITLE"
+        fi
+        return
+    fi
     printf -v d '%*s' "$((width-2))" ''
     modal_text "$top" "$x" "$width" "$C_TL${d// /$C_H}$C_TR"
     modal_text "$top" "$((x+2))" "$((width-4))" " $title " "$CLR_DIALOG_TITLE"
@@ -1440,6 +1514,15 @@ modal_box() {
 
 modal_buttons() {
     local focus=$1 label=${2:-Apply} line=$modal_buttons_row x=$modal_buttons_x
+    if (( kui_mode )); then
+        local apply_role=primary cancel_role=button
+        if (( focus == 1 )); then apply_role=button; cancel_role=primary; fi
+        local centered
+        printf -v centered '%*s%s' "$(((13-${#label})/2))" '' "$label"
+        modal_text "$line" "$x" 13 "$centered" "$CLR_DIALOG_TITLE" "$apply_role"
+        modal_text "$line" "$((x+14))" 11 '  Cancel' "$CLR_DIALOG_TITLE" "$cancel_role"
+        return
+    fi
     modal_text "$line" "$x" 13 "[ $label ]" "$CLR_DIALOG"
     modal_text "$line" "$((x+14))" 11 '[ Cancel ]' "$CLR_DIALOG"
     (( focus == 0 )) && modal_text "$line" "$x" 13 "[<$label>]" "$CLR_DIALOG_FOCUS"
@@ -1480,7 +1563,11 @@ show_help() {
         modal_rule "$((modal_h-4))"
         modal_line "$((modal_h-3))" 'Arrows/Pg/Home/End: scroll'
         button_x=$(((modal_w-10)/2))
-        modal_text "$((modal_h-2))" "$button_x" 10 '[ Close ]' "$CLR_DIALOG_FOCUS"
+        if (( kui_mode )); then
+            modal_text "$((modal_h-2))" "$button_x" 10 '  Close' "$CLR_DIALOG_FOCUS" primary
+        else
+            modal_text "$((modal_h-2))" "$button_x" 10 '[ Close ]' "$CLR_DIALOG_FOCUS"
+        fi
         if ! input_key; then needs_full=1; return; fi
         case $KEY in
             UP) ((offset-=1));; DOWN) ((offset+=1));;
@@ -1643,9 +1730,9 @@ user_menu() {
         (( choice >= offset+capacity )) && offset=$((choice-capacity+1))
         modal_line 1 "$menu_source" "$CLR_DIALOG_TITLE"
         for ((i=0; i<capacity && i+offset<${#menu_keys[@]}; i++)); do
-            local style=$CLR_DIALOG
-            (( i+offset == choice && focus == 0 )) && style=$CLR_DIALOG_FOCUS
-            modal_line "$((i+2))" " ${menu_keys[i+offset]}  ${menu_labels[i+offset]}" "$style"
+            local style=$CLR_DIALOG role=''
+            if (( i+offset == choice && focus == 0 )); then style=$CLR_DIALOG_FOCUS; role=selection; fi
+            modal_line "$((i+2))" " ${menu_keys[i+offset]}  ${menu_labels[i+offset]}" "$style" "$role"
         done
         modal_rule "$((modal_h-4))"
         modal_buttons "$((focus-1))" 'Run'
@@ -1703,7 +1790,7 @@ user_menu() {
 }
 
 rename_dialog() {
-    local original=$1 name=$1 pos=0 selected=1 focus=0 offset=0 width key x y style
+    local original=$1 name=$1 pos=0 selected=1 focus=0 offset=0 width key x y style role
     while :; do
         modal_frame 'Rename' 66 12
         width=$((modal_w-8))
@@ -1712,11 +1799,11 @@ rename_dialog() {
         modal_line 1 'Current name:' "$CLR_DIALOG_TITLE"
         modal_line 2 "$original"
         modal_line 4 'New name:' "$CLR_DIALOG_TITLE"
-        style=$CLR_DIALOG
-        (( focus == 0 )) && style=$CLR_CURSOR
-        modal_text 5 4 "$width" "${name:offset:width}" "$style"
+        style=$CLR_DIALOG; role=field
+        if (( focus == 0 )); then style=$CLR_CURSOR; role=focus; fi
+        modal_text 5 4 "$width" "${name:offset:width}" "$style" "$role"
         if (( selected && focus == 0 )); then
-            modal_text 5 4 "$(( ${#name}<width ? ${#name} : width ))" "${name:0:width}" "$CLR_DIALOG_FOCUS"
+            modal_text 5 4 "$(( ${#name}<width ? ${#name} : width ))" "${name:0:width}" "$CLR_DIALOG_FOCUS" selection
         fi
         modal_line 7 'Enter: rename  Tab: buttons  Esc: cancel'
         modal_rule 8
@@ -1790,7 +1877,7 @@ rename_dialog() {
 }
 
 attributes_dialog() {
-    local row col i mask check label cell_x style column idx count start name
+    local row col i mask check label cell_x style role column idx count start name
     local list_top=9 bottom list_x
     modal_frame 'Permissions and owner' 78 24
     bottom=$((modal_h-6))
@@ -1806,9 +1893,9 @@ attributes_dialog() {
             for ((col=0; col<3; col++)); do
                 i=$((row*3+col)); mask=$((1 << (8-i)))
                 check=' '; (( perms & mask )) && check='x'
-                cell_x=$((13+col*7)); style=$CLR_DIALOG
-                (( focus == 0 && i == cell )) && style=$CLR_DIALOG_FOCUS
-                modal_text "$((4+row))" "$cell_x" 3 "[$check]" "$style"
+                cell_x=$((13+col*7)); style=$CLR_DIALOG; role=''
+                if (( focus == 0 && i == cell )); then style=$CLR_DIALOG_FOCUS; role=selection; fi
+                modal_text "$((4+row))" "$cell_x" 3 "[$check]" "$style" "$role"
             done
         done
         modal_line 7 "Octal: ${digits:-$new_mode} (type 755 or 0644)" "$CLR_DIALOG_TITLE"
@@ -1831,9 +1918,9 @@ attributes_dialog() {
             if (( column == 0 )); then user_start=$start; else group_start=$start; fi
             for ((i=0; i<list_count && start+i<count; i++)); do
                 if (( column == 0 )); then name=${user_names[start+i]}; else name=${group_names[start+i]}; fi
-                style=$CLR_DIALOG
-                (( start+i == idx && focus == column+1 )) && style=$CLR_DIALOG_FOCUS
-                modal_text "$((list_y+i))" "$((list_x+1))" "$((list_w-2))" " $name" "$style"
+                style=$CLR_DIALOG; role=''
+                if (( start+i == idx && focus == column+1 )); then style=$CLR_DIALOG_FOCUS; role=selection; fi
+                modal_text "$((list_y+i))" "$((list_x+1))" "$((list_w-2))" " $name" "$style" "$role"
             done
             (( start > 0 )) && modal_text "$list_y" "$((list_x+list_w-1))" 1 '^'
             (( start+list_count < count )) && modal_text "$((bottom-1))" "$((list_x+list_w-1))" 1 'v'
@@ -2084,21 +2171,23 @@ display_path() {
 }
 
 connection_dialog() {
-    local protocol=$1 focus=0 replace_address=1 key value style width
+    local protocol=$1 focus=0 replace_address=1 key value style role width
     remote_password=''
     while :; do
         modal_frame "${protocol^^} connection" 70 14
         modal_line 1 'Address (user@host or user@host:port):' "$CLR_DIALOG_TITLE"
         width=$((modal_w-8))
-        style=$CLR_DIALOG; (( focus == 0 )) && style=$CLR_CURSOR
+        style=$CLR_DIALOG; role=field
+        if (( focus == 0 )); then style=$CLR_CURSOR; role=focus; fi
         value=$remote_address
         (( ${#value}>width )) && value=${value: -width}
-        modal_text 2 4 "$width" "$value" "$style"
+        modal_text 2 4 "$width" "$value" "$style" "$role"
         modal_line 4 'Password:' "$CLR_DIALOG_TITLE"
         printf -v value '%*s' "${#remote_password}" ''; value=${value// /*}
-        style=$CLR_DIALOG; (( focus == 1 )) && style=$CLR_CURSOR
+        style=$CLR_DIALOG; role=field
+        if (( focus == 1 )); then style=$CLR_CURSOR; role=focus; fi
         (( ${#value}>width )) && value=${value: -width}
-        modal_text 5 4 "$width" "$value" "$style"
+        modal_text 5 4 "$width" "$value" "$style" "$role"
         if [[ $protocol == ssh ]]; then
             modal_line 7 'Empty: use keyring or SSH keys.'
         else
