@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+set -eu
+directory=$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")
+FM_KUI=1 exec "$directory/fm" "$@"

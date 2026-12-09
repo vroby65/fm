@@ -12,6 +12,8 @@ jobs:
       - name: Syntax check
         run: |
           bash -n fm
+          bash -n fm.kui
+          bash -n fm.kui.bash
           bash -n fmedit
       - name: PTY smoke tests
         run: python3 tests/smoke.py

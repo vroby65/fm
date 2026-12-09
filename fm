@@ -3,6 +3,14 @@
 # Requires Bash >= 4 (associative arrays), stty and basic GNU commands.
 set -u
 
+program=fm
+kui_mode=0
+if [[ ${FM_KUI:-0} == 1 ]]; then
+    program=fm.kui
+    kui_mode=1
+    unset FM_KUI
+fi
+
 config_dir=${XDG_CONFIG_HOME:-$HOME/.config}/fm
 declare -a color_names=() key_names=()
 declare -A colors=() default_keys=() keys=() pane_keys=()
@@ -146,12 +154,12 @@ load_config() {
 }
 
 usage() {
-    cat <<'HELP'
-Usage: fm [DIRECTORY]
-
-One- or two-pane TUI file manager (Bash, no ncurses).
-
-HELP
+    printf 'Usage: %s [DIRECTORY]\n' "$program"
+    if (( kui_mode )); then
+        printf '\nOne- or two-pane file manager with a KittyUI interface.\n\n'
+    else
+        printf '\nOne- or two-pane TUI file manager (Bash, no ncurses).\n\n'
+    fi
     local name description binding
     while IFS='|' read -r name description; do
         binding=${keys[$name]// / / }
@@ -209,15 +217,15 @@ if (( $# > 1 )); then
     exit 2
 fi
 if [[ ! -t 0 || ! -t 1 || ! -r /dev/tty ]]; then
-    printf 'fm: run in an interactive terminal.\n' >&2
+    printf '%s: run in an interactive terminal.\n' "$program" >&2
     exit 1
 fi
 if ! command -v stty >/dev/null 2>&1; then
-    printf 'fm: stty is not available.\n' >&2
+    printf '%s: stty is not available.\n' "$program" >&2
     exit 1
 fi
 if ! cwd=$(cd -P -- "${1:-.}" 2>/dev/null && pwd -P); then
-    printf 'fm: cannot access directory: %s\n' "${1:-.}" >&2
+    printf '%s: cannot access directory: %s\n' "$program" "${1:-.}" >&2
     exit 1
 fi
 
@@ -229,6 +237,7 @@ original_tty=$(stty -g <&9) || exit 1
 alt_screen=1
 [[ ${ABFM_NO_ALT_SCREEN:-0} == 1 ]] && alt_screen=0
 mouse_enabled=0
+ui_started=0
 declare -a entries=() targets=()
 declare -A marks=()
 declare -a action_keys=() action_starts=() action_ends=()
@@ -271,7 +280,8 @@ init_theme() {
     if (( USE_COLOR )); then CLR_RESET=$'\033[0m'; fi
     for name in "${color_names[@]}"; do
         if (( USE_COLOR )); then
-            printf -v "CLR_${name^^}" '\033[%sm' "${colors[$name]}"
+            if (( kui_mode )); then printf -v "CLR_${name^^}" '%s' "${colors[$name]}"
+            else printf -v "CLR_${name^^}" '\033[%sm' "${colors[$name]}"; fi
         else
             printf -v "CLR_${name^^}" '%s' ''
         fi
@@ -283,6 +293,7 @@ init_theme() {
 }
 cleanup() {
     trap - EXIT INT TERM HUP WINCH
+    if [[ -v kui_pid ]]; then kui_stop; fi
     local archive_root
     [[ -n $archive_pending_cache ]] && rm -rf -- "$archive_pending_cache"
     for archive_root in "${!archive_cache[@]}"; do
@@ -291,11 +302,13 @@ cleanup() {
         fi
     done
     stty "$original_tty" <&9 2>/dev/null || :
-    if (( mouse_enabled )); then
-        printf '\033[?1000l\033[?1006l' >&9
+    if (( ui_started )); then
+        if (( mouse_enabled )); then
+            printf '\033[?1000l\033[?1006l' >&9
+        fi
+        printf '%s\033[?25h' "$CLR_RESET" >&9
+        (( alt_screen )) && printf '\033[?1049l' >&9
     fi
-    printf '%s\033[?25h' "$CLR_RESET" >&9
-    (( alt_screen )) && printf '\033[?1049l' >&9
     exec 9>&-
 }
 trap cleanup EXIT
@@ -303,8 +316,15 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 trap 'exit 129' HUP
 trap 'resized=1; needs_full=1' WINCH
+if (( kui_mode )); then
+    # shellcheck source=fm.kui.bash
+    source "${BASH_SOURCE[0]%/*}/fm.kui.bash" || exit 1
+    trap 'exit 1' PIPE
+    kui_start || exit 1
+fi
 stty -echo -icanon -icrnl -ixon min 1 time 0 <&9 || exit 1
 init_theme
+ui_started=1
 (( alt_screen )) && printf '\033[?1049h' >&9
 printf '\033[?25l' >&9
 printf '\033[?1000h\033[?1006h' >&9
@@ -331,12 +351,49 @@ fit() {
     fi
 }
 
+ui_at() {
+    if (( kui_mode )); then kui_row=$1 kui_column=$2
+    else printf '\033[%d;%dH' "$1" "$2" >&9; fi
+}
+
+ui_write() {
+    if (( kui_mode )); then
+        kui_write "$@"
+    else
+        local style=$1
+        shift
+        printf '%s' "$style" >&9
+        printf "$@" >&9
+    fi
+}
+
+ui_next() {
+    if (( kui_mode )); then kui_row=$((kui_row+1)); kui_column=1
+    else printf '%s\r\n' "$CLR_RESET" >&9; fi
+}
+
+ui_caret() {
+    if (( kui_mode )); then
+        kui_caret=null
+        if (( $# )) && (( $1 >= 1 && $1 <= rows && $2 >= 1 && $2 <= cols )); then
+            kui_caret="[$1,$2]"
+        fi
+        kui_dirty=1
+    elif (( $# )); then
+        ui_at "$1" "$2"
+        printf '\033[?25h' >&9
+    else
+        printf '\033[?25l' >&9
+    fi
+}
+
 line_text() {
     local s=$1 style=${2:-}
     fit "$s" "$inner"
-    printf '%s%s%s' "$CLR_BORDER" "$C_V" "${style:-$CLR_PANEL}" >&9
-    printf '%-*s' "$inner" "$REPLY" >&9
-    printf '%s%s%s\r\n' "$CLR_BORDER" "$C_V" "$CLR_RESET" >&9
+    ui_write "$CLR_BORDER" '%s' "$C_V"
+    ui_write "${style:-$CLR_PANEL}" '%-*s' "$inner" "$REPLY"
+    ui_write "$CLR_BORDER" '%s' "$C_V"
+    ui_next
 }
 border() {
     local kind=${1:-mid} left right d
@@ -349,9 +406,11 @@ border() {
     esac
     if [[ $kind == bottom ]]; then
         # No CRLF from the final cell: avoid scrolling and SGR misalignment.
-        printf '%s%s%s%s%s' "$CLR_BORDER" "$left" "$d" "$right" "$CLR_RESET" >&9
+        ui_write "$CLR_BORDER" '%s%s%s' "$left" "$d" "$right"
+        if (( ! kui_mode )); then printf '%s' "$CLR_RESET" >&9; fi
     else
-        printf '%s%s%s%s%s\r\n' "$CLR_BORDER" "$left" "$d" "$right" "$CLR_RESET" >&9
+        ui_write "$CLR_BORDER" '%s%s%s' "$left" "$d" "$right"
+        ui_next
     fi
 }
 
@@ -360,6 +419,12 @@ size() {
     dimensions=$(stty size <&9 2>/dev/null) || dimensions='24 80'
     read -r rows cols <<< "$dimensions"
     [[ $rows =~ ^[0-9]+$ && $cols =~ ^[0-9]+$ ]] || { rows=24; cols=80; }
+    if (( kui_mode )); then
+        (( rows == 0 )) && rows=24
+        (( cols == 0 )) && cols=80
+        (( rows > 512 )) && rows=512
+        (( cols > 1024 )) && cols=1024
+    fi
     dual_pane=0
     (( cols >= 100 )) && dual_pane=1
     pane_geometry "$active_pane"
@@ -435,13 +500,13 @@ filter_items() {
         modal_buttons "$((focus-2))" 'Search'
         if (( focus<2 )); then
             offset=0; (( pos>=width )) && offset=$((pos-width+1))
-            printf '\033[%d;%dH\033[?25h' "$((modal_y+2+focus*3))" "$((modal_x+4+pos-offset))" >&9
+            ui_caret "$((modal_y+2+focus*3))" "$((modal_x+4+pos-offset))"
         fi
         if ! input_key; then
-            printf '\033[?25l' >&9
+            ui_caret
             modal_cancel 'Filter cancelled.'; return
         fi
-        printf '\033[?25l' >&9
+        ui_caret
         key=$KEY
         case $key in
             ESC|F10) modal_cancel 'Filter cancelled.'; return;;
@@ -453,7 +518,9 @@ filter_items() {
                 if (( focus==3 )); then modal_cancel 'Filter cancelled.'; return; fi
                 filter=$name; content_filter=$text; cursor=1; scroll=0
                 notice='Searching the current directory...'; needs_full=1
-                printf '\033[%d;1H%s' "$((rows-1))" "$notice" >&9
+                ui_at "$((rows-1))" 1
+                ui_write '' '%s' "$notice"
+                if (( kui_mode )); then kui_present; fi
                 reload
                 notice="Results: $((${#entries[@]}-1)). ${keys[open]%% *} opens, ${keys[clear]%% *} clears the filter."
                 return
@@ -593,11 +660,13 @@ render_actions() {
     (( inner < 55 )) && gap=1
     spare=$((inner-used-gap*(${#segs[@]}-1)))
     for seg in "${segs[@]}"; do ((spare-=${#seg})); done
-    printf '%s%s%s ' "$CLR_BORDER" "$C_V" "$CLR_FOOTER" >&9
+    ui_write "$CLR_BORDER" '%s' "$C_V"
+    ui_write "$CLR_FOOTER" ' '
     for idx in "${!segs[@]}"; do
         seg=${segs[idx]}
         if (( idx > 0 )); then
-            printf '%*s' "$gap" '' >&9
+            if (( kui_mode )); then ui_write "$CLR_FOOTER" '%*s' "$gap" ''
+            else printf '%*s' "$gap" '' >&9; fi
             ((used+=gap))
         fi
         start=$((used + 2))
@@ -621,14 +690,19 @@ render_actions() {
         fi
         if (( ${#hotkey} > ${#prefix}+spare )); then hotkey=''; fi
         ((spare+=${#prefix}-${#hotkey}))
-        printf '%s%s%s%s' "$CLR_HOTKEY" "$hotkey" "$CLR_FOOTER" "$suffix" >&9
+        ui_write "$CLR_HOTKEY" '%s' "$hotkey"
+        ui_write "$CLR_FOOTER" '%s' "$suffix"
         ((used+=${#hotkey}+${#suffix}))
         action_starts[idx]=$start
         action_ends[idx]=$((used+1))
     done
     width=$((inner-used))
-    ((width > 0)) && printf '%*s' "$width" '' >&9
-    printf '%s%s%s\r\n' "$CLR_BORDER" "$C_V" "$CLR_RESET" >&9
+    if (( width > 0 )); then
+        if (( kui_mode )); then ui_write "$CLR_FOOTER" '%*s' "$width" ''
+        else printf '%*s' "$width" '' >&9; fi
+    fi
+    ui_write "$CLR_BORDER" '%s' "$C_V"
+    ui_next
 }
 
 # Columns keep the same position even with long names.
@@ -637,7 +711,12 @@ entry_columns() {
     fit "$name" "$name_width"
     name=$REPLY
     fit "$bytes" 10
-    printf -v name '%-*s%s%10s%s%-16s' "$name_width" "$name" "$C_V" "$REPLY" "$C_V" "$modified"
+    if (( kui_mode )); then
+        printf -v name '%s%*s%s%10s%s%-16s' "$name" "$((name_width-${#name}))" '' \
+            "$C_V" "$REPLY" "$C_V" "$modified"
+    else
+        printf -v name '%-*s%s%10s%s%-16s' "$name_width" "$name" "$C_V" "$REPLY" "$C_V" "$modified"
+    fi
     line_text "$name" "$style"
 }
 
@@ -651,7 +730,7 @@ paint_entry() {
     local idx=$1 n item label selected kind row_style metadata bytes modified epoch pointer=' '
     (( idx >= scroll && idx < scroll+visible )) || return 0
     n=$((idx-scroll))
-    printf '\033[%d;%dH' "$((items_y+n))" "$pane_x" >&9
+    ui_at "$((items_y+n))" "$pane_x"
     if (( idx >= ${#entries[@]} )); then
         entry_columns '' '' '' "$CLR_PANEL"
         return
@@ -715,14 +794,14 @@ draw_panel() {
     title=" $REPLY"
     (( drawing_pane == active_pane )) && title=" * $REPLY"
     [[ -n $filter || -n $content_filter ]] && title+=" [Filter: $filter${content_filter:+ | Text: $content_filter}]"
-    printf '\033[1;%dH' "$pane_x" >&9
+    ui_at 1 "$pane_x"
     border top
-    printf '\033[2;%dH' "$pane_x" >&9
+    ui_at 2 "$pane_x"
     line_text "$title" "$CLR_TITLE"
-    printf '\033[3;%dH' "$pane_x" >&9
+    ui_at 3 "$pane_x"
     column_header
     for ((i=0; i<visible; i++)); do paint_entry "$((scroll+i))"; done
-    printf '\033[%d;%dH' "$((visible+4))" "$pane_x" >&9
+    ui_at "$((visible+4))" "$pane_x"
     border bottom
 }
 
@@ -745,7 +824,7 @@ draw_dual() {
     save_pane
     draw_panel 0
     draw_panel 1
-    printf '\033[%d;1H' "$actions_y" >&9
+    ui_at "$actions_y" 1
     render_actions
     line_text "$status_text" "$CLR_STATUS"
     line_text " $notice" "$CLR_NOTICE"
@@ -754,7 +833,7 @@ draw_dual() {
 
 draw_notice() {
     local inner=$((cols-2))
-    printf '\033[%d;1H' "$notice_y" >&9
+    ui_at "$notice_y" 1
     line_text " $notice" "$CLR_NOTICE"
 }
 
@@ -762,7 +841,13 @@ draw() {
     local i status_text
     size
     if (( rows < 12 || cols < 35 )); then
-        printf '\033[H\033[2JTerminal too small (minimum 35x12).\r\n' >&9
+        if (( kui_mode )); then
+            kui_reset=1
+            ui_at 1 1
+            ui_write '' 'Terminal too small (minimum 35x12).'
+        else
+            printf '\033[H\033[2JTerminal too small (minimum 35x12).\r\n' >&9
+        fi
         needs_full=1
         painted_rows=$rows; painted_cols=$cols
         return
@@ -779,15 +864,16 @@ draw() {
         if (( dual_pane )); then
             draw_dual
         else
-            printf '\033[H' >&9
+            if (( kui_mode )); then ui_at 1 1
+            else printf '\033[H' >&9; fi
             border top
             display_path "$cwd"
-            line_text " fm  $REPLY${filter:+ [Name: $filter]}${content_filter:+ [Text: $content_filter]}" "$CLR_TITLE"
+            line_text " $program  $REPLY${filter:+ [Name: $filter]}${content_filter:+ [Text: $content_filter]}" "$CLR_TITLE"
             column_header
             for ((i=0; i<visible; i++)); do
                 paint_entry "$((scroll+i))"
             done
-            printf '\033[%d;1H' "$((visible+4))" >&9
+            ui_at "$((visible+4))" 1
             border mid
             render_actions
             line_text "$status_text" "$CLR_STATUS"
@@ -805,7 +891,7 @@ draw() {
             paint_entry "$cursor"
         fi
         if [[ $painted_status != "$status_text" ]]; then
-            printf '\033[%d;1H' "$((notice_y-1))" >&9
+            ui_at "$((notice_y-1))" 1
             line_text "$status_text" "$CLR_STATUS"
         fi
         if [[ $painted_notice != "$notice" ]]; then
@@ -818,13 +904,17 @@ draw() {
 }
 
 input_key() {
-    local char next code='' n payload
+    local char='' next code='' n payload
+    if (( kui_mode )); then kui_present; fi
     KEY='' KEY_ALIAS=''
     MOUSE_BTN=0; MOUSE_X=0; MOUSE_Y=0; MOUSE_ACTION=''
     if [[ -n $PENDING_CHAR ]]; then
         char=$PENDING_CHAR; PENDING_CHAR=''
     else
-        if ! IFS= read -rsn1 -u9 char; then
+        if ! read_initial_character char; then
+            if (( kui_mode && resized )) && [[ -z $char ]]; then
+                KEY='RESIZE'; return 0
+            fi
             # WINCH may interrupt read even after it has received a key.
             [[ -n $char ]] || return 1
         fi
@@ -908,6 +998,23 @@ input_key() {
     esac
 }
 
+read_initial_character() {
+    if (( ! kui_mode )); then
+        IFS= read -rsn1 -u9 "$1"
+        return
+    fi
+    # A size change can land while the renderer is acknowledging a frame.
+    # Check before sleeping so a resize never waits for the next key.
+    local status
+    while (( ! resized )); do
+        if IFS= read -rsn1 -t 0.2 -u9 "$1"; then return 0
+        else status=$?; fi
+        [[ -n ${!1} ]] && return 0
+        (( status > 128 )) || return 1
+    done
+    return 1
+}
+
 read_pane_key() {
     local physical control letters=abcdefghijklmnopqrstuvwxyz
     input_key || return 1
@@ -935,7 +1042,11 @@ ask() {
     while :; do
         notice="$prompt$value"
         draw
-        IFS= read -rsn1 -u9 ch || return 1
+        if (( kui_mode )); then kui_present; fi
+        if ! read_initial_character ch; then
+            if (( kui_mode && resized )); then resized=0; continue; fi
+            return 1
+        fi
         case $ch in
             ''|$'\r'|$'\n') REPLY=$value; return 0;;
             $'\e')
@@ -1218,13 +1329,17 @@ run_program() {
     local wait_for_enter=$1 status run_cwd=$cwd
     shift
     local program_name=${run_program_label:-${1##*/}}
+    if (( kui_mode )); then kui_hide; fi
     printf '\033[?1000l\033[?1006l\033[?25h%s' "$CLR_RESET" >&9
     (( alt_screen )) && printf '\033[?1049l' >&9
     stty "$original_tty" <&9 || return
     printf '\r\nfm: esecuzione di %s\r\n' "$program_name" >&9
     # Invoke directly without eval or interpolating the name.
     [[ $run_cwd == "$connections_root" ]] && run_cwd=/
-    (cd -- "$run_cwd" && "$@") <&9 >&9 2>&9
+    (
+        if (( kui_mode )); then exec {kui_input}>&- {kui_output}<&-; fi
+        cd -- "$run_cwd" && "$@"
+    ) <&9 >&9 2>&9
     status=$?
     if (( wait_for_enter )); then
         printf '\r\n[Exit: %d] Press Enter to return to the file manager...' "$status" >&9
@@ -1278,13 +1393,17 @@ modal_frame() {
     modal_buttons_row=$((modal_h-3))
     printf -v d '%*s' "$((modal_w-2))" ''
     d=${d// /$C_H}
-    printf '\033[%d;%dH%s%s%s%s%s' "$modal_y" "$modal_x" "$CLR_DIALOG" "$C_TL" "$d" "$C_TR" "$CLR_RESET" >&9
+    ui_at "$modal_y" "$modal_x"
+    ui_write "$CLR_DIALOG" '%s%s%s' "$C_TL" "$d" "$C_TR"
+    if (( ! kui_mode )); then printf '%s' "$CLR_RESET" >&9; fi
     for ((i=1; i<modal_h-1; i++)); do
-        printf '\033[%d;%dH%s%s%*s%s%s' "$((modal_y+i))" "$modal_x" \
-            "$CLR_DIALOG" "$C_V" "$((modal_w-2))" '' "$C_V" "$CLR_RESET" >&9
+        ui_at "$((modal_y+i))" "$modal_x"
+        ui_write "$CLR_DIALOG" '%s%*s%s' "$C_V" "$((modal_w-2))" '' "$C_V"
+        if (( ! kui_mode )); then printf '%s' "$CLR_RESET" >&9; fi
     done
-    printf '\033[%d;%dH%s%s%s%s%s' "$((modal_y+modal_h-1))" "$modal_x" \
-        "$CLR_DIALOG" "$C_BL" "$d" "$C_BR" "$CLR_RESET" >&9
+    ui_at "$((modal_y+modal_h-1))" "$modal_x"
+    ui_write "$CLR_DIALOG" '%s%s%s' "$C_BL" "$d" "$C_BR"
+    if (( ! kui_mode )); then printf '%s' "$CLR_RESET" >&9; fi
     fit " $title " "$((modal_w-4))"
     modal_text 0 "$(((modal_w-${#REPLY})/2))" "${#REPLY}" "$REPLY" "$CLR_DIALOG_TITLE"
 }
@@ -1292,8 +1411,9 @@ modal_frame() {
 modal_text() {
     local line=$1 column=$2 width=$3 content=$4 style=${5:-$CLR_DIALOG}
     fit "$content" "$width"
-    printf '\033[%d;%dH%s%-*s%s' "$((modal_y+line))" "$((modal_x+column))" \
-        "$style" "$width" "$REPLY" "$CLR_RESET" >&9
+    ui_at "$((modal_y+line))" "$((modal_x+column))"
+    ui_write "$style" '%-*s' "$width" "$REPLY"
+    if (( ! kui_mode )); then printf '%s' "$CLR_RESET" >&9; fi
 }
 
 modal_line() {
@@ -1602,13 +1722,13 @@ rename_dialog() {
         modal_rule 8
         modal_buttons "$((focus-1))" 'Rename'
         if (( focus == 0 )); then
-            printf '\033[%d;%dH\033[?25h' "$((modal_y+5))" "$((modal_x+4+pos-offset))" >&9
+            ui_caret "$((modal_y+5))" "$((modal_x+4+pos-offset))"
         fi
         if ! input_key; then
-            printf '\033[?25l' >&9
+            ui_caret
             modal_cancel 'Rename cancelled.'; return 1
         fi
-        printf '\033[?25l' >&9
+        ui_caret
         key=$KEY
         case $key in
             TAB) focus=$(((focus+1)%3));;
@@ -2607,7 +2727,10 @@ while :; do
         ((navigation_count+=1))
         read_pane_key || break
     done
-    (( navigation_count )) && draw
+    if (( navigation_count )); then
+        draw
+        if (( kui_mode )); then kui_present; fi
+    fi
     if [[ $KEY == mouse ]]; then
         KEY=''
         handle_mouse

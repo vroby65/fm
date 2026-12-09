@@ -4,6 +4,13 @@ Mantenere gli aggiornamenti funzionali su `main` e `italiano`. I merge precedent
 
 File manager TUI a uno o due pannelli per Linux. Il sorgente e punto di ingresso è `fm`, uno script Bash 4+ che usa stty, comandi GNU e /dev/tty. Non richiede librerie TUI.
 
+`fm.kui` avvia lo stesso gestore con KittyUI. Le funzioni di disegno di `fm`
+passano testo, coordinate e stile a `fm.kui.bash`, che invia documenti OpenUI
+`CellGrid`. Il programma condivide input, hitbox, `fm.conf`, profili e
+preferiti. Il renderer conferma la rimozione dell'immagine prima di cedere il
+terminale a editor, eseguibili, pager o sudo. I campi password inviano al
+renderer il solo testo mascherato.
+
 Preferenza di vroby (14 novembre 2026): gli aggiornamenti di fm comprendono installazione locale e pubblicazione su GitHub. Dopo le verifiche, fare commit e push su origin/main senza chiedere una conferma aggiuntiva, preservando eventuali modifiche estranee.
 
 Lo script gestisce input tastiera e mouse, stato della selezione, rendering e operazioni sui file. Ripristina il terminale alla chiusura. Conservare la conferma per la cancellazione permanente e il divieto di sovrascrivere destinazioni esistenti. F5/F6 riportano il primo motivo di errore nella riga di stato, prima dei conteggi; gli errori di cp/mv passano da `safe`. Le variabili pubbliche ABFM_NO_ALT_SCREEN, ABFM_NO_COLOR e ABFM_ASCII sono documentate nel README.
@@ -40,6 +47,14 @@ Prima di completare una modifica eseguire dalla radice:
 ```bash
 bash -n fm
 python3 tests/smoke.py
+```
+
+Con una build di KittyUI che supporta `--grid-stream`, verifica anche `fm.kui`.
+
+```bash
+bash -n fm.kui
+bash -n fm.kui.bash
+python3 tests/kittyui_integration.py ../kittyui/build/kittyui
 ```
 
 When available, also run `shellcheck -S warning fm`. For manual verification run

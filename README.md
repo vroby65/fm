@@ -32,6 +32,35 @@ Per la versione del branch `main`, sostituire `/italiano/` con `/main/` nell'URL
 
 ## Getting started
 
+### fm.kui
+
+`fm.kui` usa KittyUI per disegnare pannelli e dialoghi. Condivide con `fm` le
+operazioni sui file, le scorciatoie, i profili, i preferiti e la configurazione.
+Si avvia da Kitty o Kitilix con una build di
+[KittyUI](https://github.com/vroby65/kittyui/tree/italiano) che supporta
+`--grid-stream`.
+
+```bash
+KITTYUI=/percorso/kittyui/build/kittyui ./fm.kui "$HOME/Documenti"
+```
+
+Per installare il comando, esegui questi passaggi dalla cartella di `fm` dopo
+aver compilato `kittyui` nella cartella a fianco.
+
+```bash
+install -Dm755 fm.kui "$HOME/.local/libexec/fm.kui/fm.kui"
+install -m755 fm ../kittyui/build/kittyui "$HOME/.local/libexec/fm.kui/"
+install -m644 fm.kui.bash "$HOME/.local/libexec/fm.kui/"
+mkdir -p "$HOME/.local/bin"
+ln -s ../libexec/fm.kui/fm.kui "$HOME/.local/bin/fm.kui"
+fm.kui
+```
+
+La finestra richiede almeno 35 colonne e 12 righe. Da 100 colonne compaiono
+due pannelli. Premi F10 per uscire.
+
+### Versione testuale
+
 ```bash
 git clone https://github.com/vroby65/fm.git
 cd fm
