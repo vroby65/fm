@@ -41,6 +41,36 @@ that branch. Only downloading requires `curl`.
 
 ## Getting started
 
+### fm.kui
+
+`fm.kui` uses KittyUI to draw the file manager and its dialogs in a Kitty-compatible
+terminal. It shares the file operations, shortcuts, profiles, bookmarks and
+configuration of `fm`. The two programs can be started independently.
+
+Build [KittyUI](https://github.com/vroby65/kittyui) with `--grid-stream` support,
+then start the following command inside Kitty or Kitilix.
+
+```bash
+KITTYUI=/path/to/kittyui/build/kittyui ./fm.kui "$HOME/Documents"
+```
+
+For a local installation under the `fm.kui` command, run from the `fm` checkout
+after building the sibling `kittyui` checkout.
+
+```bash
+install -Dm755 fm.kui "$HOME/.local/libexec/fm.kui/fm.kui"
+install -m755 fm ../kittyui/build/kittyui "$HOME/.local/libexec/fm.kui/"
+install -m644 fm.kui.bash "$HOME/.local/libexec/fm.kui/"
+mkdir -p "$HOME/.local/bin"
+ln -s ../libexec/fm.kui/fm.kui "$HOME/.local/bin/fm.kui"
+fm.kui
+```
+
+The minimum window size is 35 columns by 12 rows, with two panes displayed
+from 100 columns. Use F10 to close the program.
+
+### Terminal version
+
 ```bash
 git clone https://github.com/vroby65/fm.git
 cd fm

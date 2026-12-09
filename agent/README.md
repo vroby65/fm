@@ -3,6 +3,14 @@
 Linux one- or two-pane TUI file manager. The source and entry point is `fm`, a
 Bash 4+ script using stty, GNU commands and /dev/tty, without TUI libraries.
 
+`fm.kui` is the KittyUI entry point for the same file manager. Drawing helpers
+in `fm` supply positioned text and style to `fm.kui.bash`, which batches the
+updates into OpenUI `CellGrid` documents. KittyUI sends graphics to the terminal.
+Keep the keyboard and mouse hitboxes in the shared file manager and share
+`fm.conf`, profiles and bookmarks. The renderer must acknowledge clearing its
+image before editors, executables, pagers or sudo use the terminal. Password
+fields send only their masked text to the renderer.
+
 vroby's preference (16 November 2026): make changes in the local checkout, then
 commit and push directly to the intended branch. Do not open pull requests.
 fm updates include local installation and GitHub publication. After verification,
@@ -217,6 +225,14 @@ Before completing changes, run from the project root:
 ```bash
 bash -n fm
 python3 tests/smoke.py
+```
+
+Test the graphical entry point with a KittyUI build that supports `--grid-stream`.
+
+```bash
+bash -n fm.kui
+bash -n fm.kui.bash
+python3 tests/kittyui_integration.py ../kittyui/build/kittyui
 ```
 
 When available, also run `shellcheck -S warning fm`. For manual verification run
