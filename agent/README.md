@@ -6,7 +6,9 @@ File manager TUI a uno o due pannelli per Linux. Il sorgente e punto di ingresso
 
 `fm.kui` avvia lo stesso gestore con KittyUI. Le funzioni di disegno di `fm`
 passano testo, coordinate e stile a `fm.kui.bash`, che invia documenti OpenUI
-`CellGrid`. Il programma condivide input, hitbox, `fm.conf`, profili e
+`CellGrid`. Le superfici OpenUI disegnano pannelli, selezione, pulsanti e
+dialoghi. Mantieni i contorni allineati alle coordinate in celle del mouse.
+Il programma condivide input, hitbox, `fm.conf`, profili e
 preferiti. Il renderer conferma la rimozione dell'immagine prima di cedere il
 terminale a editor, eseguibili, pager o sudo. I campi password inviano al
 renderer il solo testo mascherato.

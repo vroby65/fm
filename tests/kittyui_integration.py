@@ -138,6 +138,9 @@ def main(renderer):
             session.key(b"y\r")
             session.until(lambda _: not renamed.exists())
             assert (source / ".hidden").exists()
+            session.key(b"\x1b[<0;40;21M")  # Mkdir button in the compact action bar.
+            session.key(b"new folder\r")
+            session.until(lambda _: (source / "new folder").is_dir())
             session.finish()
     print("fm.kui Kitty PTY integration passed")
 

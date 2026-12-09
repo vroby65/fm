@@ -34,11 +34,11 @@ Per la versione del branch `main`, sostituire `/italiano/` con `/main/` nell'URL
 
 ### fm.kui
 
-`fm.kui` usa KittyUI per disegnare pannelli e dialoghi. Condivide con `fm` le
+`fm.kui` usa KittyUI per disegnare pannelli, pulsanti e dialoghi arrotondati. Condivide con `fm` le
 operazioni sui file, le scorciatoie, i profili, i preferiti e la configurazione.
 Si avvia da Kitty o Kitilix con una build di
 [KittyUI](https://github.com/vroby65/kittyui/tree/italiano) che supporta
-`--grid-stream`.
+le superfici di `CellGrid` e `--grid-stream`.
 
 ```bash
 KITTYUI=/percorso/kittyui/build/kittyui ./fm.kui "$HOME/Documenti"
